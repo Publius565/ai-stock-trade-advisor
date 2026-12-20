@@ -6,6 +6,7 @@ type Mover = {
   change_pct: number;
   price: number;
   volume: number;
+  overnight_tradable: boolean | null;
 };
 
 export function ScannerPage() {
@@ -31,7 +32,7 @@ export function ScannerPage() {
   return (
     <div>
       <h2 className="page-title">Market scanner</h2>
-      <p className="page-lead">Top movers — mock data locally, Alpha Vantage when keyed.</p>
+      <p className="page-lead">With Alpaca keys, the bot's symbols with the biggest moves first. Without keys, sample data.</p>
       <button type="button" onClick={() => void scan()} disabled={busy}>
         {busy ? "Scanning…" : "Run scan"}
       </button>
@@ -49,6 +50,7 @@ export function ScannerPage() {
               <th>Change %</th>
               <th>Price</th>
               <th>Volume</th>
+              <th>Overnight</th>
             </tr>
           </thead>
           <tbody>
@@ -60,6 +62,7 @@ export function ScannerPage() {
                 </td>
                 <td>${m.price.toFixed(2)}</td>
                 <td>{m.volume.toLocaleString()}</td>
+                <td>{m.overnight_tradable == null ? "—" : m.overnight_tradable ? "Yes" : "No"}</td>
               </tr>
             ))}
           </tbody>

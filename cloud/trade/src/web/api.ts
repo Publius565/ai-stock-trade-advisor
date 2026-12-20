@@ -6,6 +6,51 @@ export type AuthUser = {
   permissions: Record<string, boolean | undefined>;
 };
 
+export type SessionScore = {
+  session: string;
+  round_trips: number;
+  wins: number;
+  gross_pnl: number;
+  cost: number;
+  net_pnl: number;
+};
+
+export type BotStatus = {
+  broker: string;
+  config: {
+    enabled: number;
+    symbols: string[];
+    max_position_usd: number;
+    max_open_positions: number;
+    max_orders_per_day: number;
+    pass_mark_pct: number | null;
+    last_tick_at: number | null;
+    last_session: string | null;
+    last_error: string | null;
+  };
+  scorecard: {
+    started_at: number;
+    capital: number;
+    open_positions: number;
+    total: Omit<SessionScore, "session">;
+    net_pct: number;
+    benchmark_pct: number | null;
+    max_drawdown: number;
+    sessions: SessionScore[];
+    pass_mark_pct: number | null;
+    passing: boolean | null;
+  } | null;
+  decisions: Array<{
+    decided_at: number;
+    session: string;
+    symbol: string;
+    action: string;
+    reason: string;
+    bid: number | null;
+    ask: number | null;
+  }>;
+};
+
 async function parseJson<T>(res: Response): Promise<T> {
   const data = (await res.json()) as T & { error?: string };
   if (!res.ok) {
@@ -80,6 +125,7 @@ export const api = {
         change_pct: number;
         price: number;
         volume: number;
+        overnight_tradable: boolean | null;
       }>;
     }>(res);
   },
@@ -119,5 +165,45 @@ export const api = {
       positions: Array<Record<string, unknown>>;
       source: string;
     }>(res);
+  },
+  async getQuote(symbol: string) {
+    const res = await fetch(`/api/quote/${encodeURIComponent(symbol)}`, {
+      credentials: "include",
+    });
+    return parseJson<{
+      session: string;
+      quote: { bid: number; ask: number; at: number } | null;
+    }>(res);
+  },
+  async getBot(tradesOnly: boolean) {
+    const res = await fetch(`/api/bot/status${tradesOnly ? "?trades=1" : ""}`, {
+      credentials: "include",
+    });
+    return parseJson<BotStatus>(res);
+  },
+  async saveBotSettings(settings: Record<string, unknown>) {
+    const res = await fetch("/api/bot/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify(settings),
+    });
+    return parseJson<{ ok: boolean }>(res);
+  },
+  async startBot(newRun: boolean) {
+    const res = await fetch("/api/bot/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ new_run: newRun }),
+    });
+    return parseJson<{ ok: boolean }>(res);
+  },
+  async stopBot() {
+    const res = await fetch("/api/bot/stop", {
+      method: "POST",
+      credentials: "include",
+    });
+    return parseJson<{ ok: boolean }>(res);
   },
 };

@@ -7,6 +7,9 @@ export function TradePage() {
   const [symbol, setSymbol] = useState("AAPL");
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [quantity, setQuantity] = useState(1);
+  const [orderType, setOrderType] = useState<"limit" | "market">("limit");
+  const [limitPrice, setLimitPrice] = useState("");
+  const [quoteNote, setQuoteNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -20,12 +23,35 @@ export function TradePage() {
     void refresh().catch((e) => setError(e.message));
   }, []);
 
+  const loadQuote = async () => {
+    setError(null);
+    try {
+      const { quote, session } = await api.getQuote(symbol);
+      if (!quote) {
+        setQuoteNote(`No live quote for ${symbol} right now (${session.replace("_", "-")}).`);
+        return;
+      }
+      setLimitPrice(String(side === "buy" ? quote.ask : quote.bid));
+      setQuoteNote(
+        `Bid ${quote.bid} / ask ${quote.ask} at ${new Date(quote.at).toLocaleTimeString()} (${session.replace("_", "-")})`,
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Quote failed");
+    }
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     setMessage(null);
     try {
-      const { order } = await api.placeOrder({ symbol, side, quantity });
+      const { order } = await api.placeOrder({
+        symbol,
+        side,
+        quantity,
+        order_type: orderType,
+        ...(orderType === "limit" ? { limit_price: Number(limitPrice) } : {}),
+      });
       setMessage(
         `Order ${String(order.status)} @ ${order.filled_price ?? "n/a"} (${String(order.broker)})`,
       );
@@ -39,7 +65,7 @@ export function TradePage() {
     <div>
       <h2 className="page-title">Paper trade</h2>
       <p className="page-lead">
-        Places orders via MockBroker locally, or Alpaca paper when secrets are set.
+        Orders go to your Alpaca paper account, or to the simulated broker when no keys are set. Outside regular hours, only limit orders are accepted.
       </p>
       {account && (
         <div className="panel stat-row">
@@ -98,9 +124,42 @@ export function TradePage() {
           value={quantity}
           onChange={(e) => setQuantity(Number(e.target.value))}
         />
+        <div className="grid-2">
+          <div>
+            <label htmlFor="order-type">Order type</label>
+            <select
+              id="order-type"
+              value={orderType}
+              onChange={(e) => setOrderType(e.target.value as "limit" | "market")}
+            >
+              <option value="limit">Limit</option>
+              <option value="market">Market (regular hours only)</option>
+            </select>
+          </div>
+          {orderType === "limit" && (
+            <div>
+              <label htmlFor="limit">Limit price</label>
+              <input
+                id="limit"
+                type="number"
+                min="0"
+                step="any"
+                required
+                value={limitPrice}
+                onChange={(e) => setLimitPrice(e.target.value)}
+              />
+            </div>
+          )}
+        </div>
+        {quoteNote && <p className="muted">{quoteNote}</p>}
         {error && <p className="error">{error}</p>}
         {message && <p className="muted">{message}</p>}
-        <button type="submit">Submit market order</button>
+        <div className="actions">
+          <button type="submit">Submit {orderType} order</button>
+          <button type="button" className="secondary" onClick={() => void loadQuote()}>
+            Get quote
+          </button>
+        </div>
       </form>
       <div className="panel">
         <h3 style={{ marginTop: 0 }}>Recent orders</h3>
@@ -112,6 +171,8 @@ export function TradePage() {
               <th>Qty</th>
               <th>Status</th>
               <th>Fill</th>
+              <th>Session</th>
+              <th>Placed by</th>
             </tr>
           </thead>
           <tbody>
@@ -126,6 +187,8 @@ export function TradePage() {
                     ? `$${Number(o.filled_price).toFixed(2)}`
                     : "—"}
                 </td>
+                <td>{String(o.session ?? "—").replace("_", "-")}</td>
+                <td>{o.source === "bot" ? "Bot" : "You"}</td>
               </tr>
             ))}
           </tbody>

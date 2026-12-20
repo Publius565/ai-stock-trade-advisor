@@ -7,6 +7,7 @@ import { WatchlistPage } from "./pages/WatchlistPage";
 import { ScannerPage } from "./pages/ScannerPage";
 import { TradePage } from "./pages/TradePage";
 import { PositionsPage } from "./pages/PositionsPage";
+import { BotPage } from "./pages/BotPage";
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -26,6 +27,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           <NavLink to="/" end>
             Home
           </NavLink>
+          <NavLink to="/bot">Bot</NavLink>
           <NavLink to="/profile">Profile</NavLink>
           <NavLink to="/watchlist">Watchlist</NavLink>
           <NavLink to="/scanner">Scanner</NavLink>
@@ -57,6 +59,7 @@ export function App() {
             <Shell>
               <Routes>
                 <Route path="/" element={<DashboardPage />} />
+                <Route path="/bot" element={<BotPage />} />
                 <Route path="/profile" element={<ProfilePage />} />
                 <Route path="/watchlist" element={<WatchlistPage />} />
                 <Route path="/scanner" element={<ScannerPage />} />
