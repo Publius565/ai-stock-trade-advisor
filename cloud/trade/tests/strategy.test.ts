@@ -349,7 +349,10 @@ describe("running it on the simulated broker", () => {
 
   it("does not count orders cancelled by Stop as failed tries", async () => {
     const real = MockBroker.prototype.placeOrder;
+    let unlucky = "";
     const spy = vi.spyOn(MockBroker.prototype, "placeOrder").mockImplementation(async function (this: MockBroker, o) {
+      unlucky ||= o.symbol;
+      if (o.symbol !== unlucky) return real.call(this, o);
       return { broker: "mock", broker_order_id: "x", status: "cancelled", filled_quantity: 0, filled_price: null };
     });
     for (let i = 0; i < 7; i++) {
@@ -357,9 +360,38 @@ describe("running it on the simulated broker", () => {
       await stopBot(env, USER, utc(FIRST, `15:${String(i * 8 + 1).padStart(2, "0")}`));
       await startBot(env, USER, utc(FIRST, `15:${String(i * 8 + 2).padStart(2, "0")}`), false);
     }
+    expect((await all(`SELECT id FROM trade_orders WHERE symbol = '${unlucky}'`)).length).toBeGreaterThan(5);
     spy.mockImplementation(real);
     await tradingDay(FIRST, "16:00");
     expect((await all("SELECT status, note FROM strategy_changes"))[0]).toEqual({ status: "done", note: null });
+  });
+
+  it("refuses an oversized order or an endless stream, even when the plan asks for them, but never a sale", async () => {
+    await runTick(env, USER, utc(FIRST, "15:00"));
+    const [{ plan_json }] = await all("SELECT plan_json FROM strategy_changes");
+    const plan = JSON.parse(plan_json) as PlanLine[];
+    const late = plan.filter((l) => l.action === "buy").at(-1)!;
+    late.quantity *= 100; // as if the strategy had a bug
+    await env.DB.prepare("UPDATE strategy_changes SET plan_json = ?").bind(JSON.stringify(plan)).run();
+    await tradingDay(FIRST, "15:05");
+    expect((await all("SELECT note FROM strategy_changes"))[0].note).toBe(`1 not finished. ${late.symbol}: over the limit for one stock`);
+    expect((await holdings(utc(FIRST, "21:00"))).map((p) => p.symbol)).not.toContain(late.symbol);
+
+    // 250 purchases already today: nothing more is bought, and everything can still be sold.
+    for (let i = 0; i < 250; i++) {
+      await env.DB.prepare(
+        `INSERT INTO trade_orders (id, user_id, symbol, side, order_type, quantity, status, broker, source, created_at, updated_at)
+         VALUES (?, ?, 'ZZZ', 'buy', 'limit', 1, 'cancelled', 'mock', 'bot', ?, 0)`,
+      ).bind(`x${i}`, USER, utc("2026-12-02", "14:00").getTime() / 1000).run();
+    }
+    await sellOut(env, USER, utc("2026-12-02", "14:30"));
+    await tradingDay("2026-12-02");
+    expect(await holdings(utc("2026-12-02", "21:00"))).toEqual([]);
+    await startBot(env, USER, utc("2026-12-02", "21:30"), true);
+    await env.DB.prepare("UPDATE trade_orders SET created_at = ? WHERE symbol = 'ZZZ'").bind(utc("2026-12-03", "14:00").getTime() / 1000).run();
+    const before = (await all("SELECT id FROM trade_orders")).length;
+    await tradingDay("2026-12-03");
+    expect(await all("SELECT id FROM trade_orders")).toHaveLength(before);
   });
 
   it("treats an old price as no price", async () => {
