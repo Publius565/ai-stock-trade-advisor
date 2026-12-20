@@ -36,6 +36,7 @@ export type ClosedTrade = {
  * shares. When it does not, something else changed the holding, such as a stock split or a trade
  * by hand, and the broker's average cost is used. It is not used every time, because the broker
  * works it out differently after a partial sale and the profits would not add up.
+ * So a split that follows a partial sale can still leave a profit somewhat off.
  * A sale whose cost is not known is left out.
  */
 export function closedTrades(fills: Fill[]): ClosedTrade[] {
