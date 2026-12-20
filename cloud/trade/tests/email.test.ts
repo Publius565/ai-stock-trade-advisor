@@ -1,0 +1,91 @@
+import { describe, expect, it } from "vitest";
+import { mailHtml, mailText, sendEmail, type Mail } from "../src/worker/lib/email";
+import { reviewMail } from "../src/worker/lib/review";
+import { problemMail, recoveredMail } from "../src/worker/lib/watch";
+import type { Env } from "../src/worker/types";
+
+const at = (iso: string) => Date.parse(iso) / 1000;
+const row = (figures: object = {}, review: object = {}, extra: object = {}) => ({
+  trade_date: "2026-12-21",
+  broker: "alpaca",
+  period_start: at("2026-12-21T01:00:00Z"),
+  figures_json: JSON.stringify({ checks: 174, buys: 1, sells: 2, net_change: 12.4, run_net: -1038.1, spy_pct: 0.4, ...figures }),
+  review_json: JSON.stringify({ headline: "A quiet day.", what_it_did: ["Sold AAPL."], why_it_held_back: [], anything_odd: [], ...review }),
+  ...extra,
+});
+
+describe("review email", () => {
+  it("leads with the result, in the subject and the body", () => {
+    const m = reviewMail(row());
+    expect(m.subject).toBe("+$12.40 today · Agent Green, Dec 21");
+    expect(m).toMatchObject({ big: "+$12.40", bigTone: "good", when: "Mon, Dec 21", warning: undefined });
+    expect(m.stats).toEqual([["This run", "-$1,038.10"], ["SPY, same time", "+0.40%"], ["Buys / sells", "1 / 2"]]);
+  });
+
+  it("colors losses red and leaves an unchanged day plain", () => {
+    expect(reviewMail(row({ net_change: -3 }))).toMatchObject({ big: "-$3.00", bigTone: "bad", tone: "good" });
+    const flat = reviewMail(row({ net_change: 0, spy_pct: null }));
+    expect(flat.big).toBe("$0.00");
+    expect(flat.bigTone).toBeUndefined();
+    expect(flat.stats).toHaveLength(2);
+  });
+
+  it("says \"today\" only when it covers one trading day", () => {
+    const from = (iso: string) => reviewMail(row({}, {}, { period_start: at(iso) })).bigNote;
+    expect(from("2026-12-18T21:22:00Z")).toBe("today, after costs"); // Friday to Monday
+    expect(from("2026-12-17T21:22:00Z")).toBe("since Dec 17, after costs"); // Friday's review failed
+  });
+
+  it("marks simulated results", () => {
+    const m = reviewMail(row({}, {}, { broker: "mock" }));
+    expect(m.subject).toContain("(simulated)");
+    expect(mailText(m, null)).toMatch(/^SIMULATED/);
+  });
+});
+
+describe("email versions", () => {
+  const nasty = `<img src=x onerror="a()"> & '<a href="http://evil.example">click</a>'`;
+
+  it("never turns text from Claude or a log into markup", () => {
+    const mails: Mail[] = [
+      reviewMail(row({}, { headline: nasty, what_it_did: [nasty], why_it_held_back: [nasty], anything_odd: [nasty] })),
+      problemMail({ title: "checks are failing", detail: `The last error was:\n${nasty}` }),
+    ];
+    for (const m of mails) {
+      const html = mailHtml(m, null);
+      expect(html).not.toContain("<img");
+      expect(html).not.toContain("<a ");
+      expect(html).toContain("&lt;img src=x onerror=&quot;a()&quot;&gt;");
+    }
+  });
+
+  it("carries the same facts in both, and loads nothing from outside", () => {
+    const m = reviewMail(row());
+    const [text, html] = [mailText(m, "https://app.example.com/bot"), mailHtml(m, "https://app.example.com/bot")];
+    for (const fact of ["+$12.40", "-$1,038.10", "+0.40%", "1 / 2", "A quiet day.", "Sold AAPL.", "Nothing unusual.", "Not investment advice."]) {
+      expect(text, fact).toContain(fact);
+      expect(html, fact).toContain(fact);
+    }
+    expect(html).not.toMatch(/<img|<script|<link|url\(|src=/);
+    expect(html.match(/https?:\/\/[^"<]+/g)).toEqual(["https://app.example.com/bot"]);
+  });
+
+  it("uses red for a problem and green for a recovery", () => {
+    expect(mailHtml(problemMail({ title: "checks have stopped", detail: "x" }), null)).toContain("background:#b3372b");
+    const ok = mailHtml(recoveredMail({ last_tick_at: at("2026-12-22T15:00:00Z"), updated_at: 0 }), null);
+    expect(ok).toContain("background:#1f7048");
+    expect(ok).not.toContain("#b3372b");
+    expect(ok).toContain("Tue, Dec 22, 10:00 AM ET");
+  });
+
+  it.each([
+    ["https://app.example.com", "https://app.example.com/bot"],
+    [undefined, null], ["", null], ["nonsense", null], ["http://app.example.com", null], ["javascript:alert(1)", null],
+  ])("with the app address %s, links to %s", async (APP_URL, link) => {
+    let sent: any;
+    const env = { REVIEW_EMAIL: { send: async (m: any) => { sent = m; } }, REVIEW_EMAIL_FROM: "bot@example.com", APP_URL } as unknown as Env;
+    await sendEmail(env, "me@example.com", reviewMail(row()));
+    expect(sent.html.includes("Open the Bot page")).toBe(link != null);
+    expect(sent.text.includes(`Open the Bot page: ${link}`)).toBe(link != null);
+  });
+});

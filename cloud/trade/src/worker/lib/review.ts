@@ -2,8 +2,8 @@ import type { Env } from "../types";
 import { getConfig, getScorecard, type BotConfig } from "./bot";
 import { tradedSessions } from "./broker";
 import { newId } from "./crypto";
-import { emailOn, emailProblem, sendEmail } from "./email";
-import { easternTime } from "./session";
+import { emailOn, emailProblem, sendEmail, sign, usd, type Mail } from "./email";
+import { addDays, easternTime } from "./session";
 import { RULES } from "./strategy";
 
 /**
@@ -39,6 +39,8 @@ export type Figures = {
   sells: number;
   net_change: number;
   run_net: number;
+  /** SPY's price change over the same run, in percent. */
+  spy_pct: number | null;
 };
 
 const SCHEMA = {
@@ -363,6 +365,7 @@ async function collectFacts(env: Env, config: BotConfig, broker: string, period:
     sells: filled.filter((o) => o.side === "sell").length,
     net_change: round(runNet - (before.results[0]?.net_pnl ?? 0)),
     run_net: round(runNet),
+    spy_pct: card?.benchmark_pct == null ? null : round(card.benchmark_pct),
   };
 
   const data = {
@@ -423,7 +426,7 @@ async function collectFacts(env: Env, config: BotConfig, broker: string, period:
 
 const round = (v: number) => Math.round(v * 100) / 100;
 
-export function clock(unix: number): string {
+function clock(unix: number): string {
   const { date, minutes } = easternTime(new Date(unix * 1000));
   const two = (n: number) => String(n).padStart(2, "0");
   return `${date} ${two(Math.floor(minutes / 60))}:${two(minutes % 60)} ET`;
@@ -433,6 +436,7 @@ type StoredReview = {
   id: string;
   trade_date: string;
   broker: string;
+  period_start: number;
   figures_json: string;
   review_json: string;
 };
@@ -442,7 +446,7 @@ async function sendEmails(env: Env, userId: string, to: string): Promise<void> {
   if (!emailOn(env)) return;
   const wall = Math.floor(Date.now() / 1000);
   const row = await env.DB.prepare(
-    `SELECT id, trade_date, broker, figures_json, review_json FROM trade_reviews
+    `SELECT id, trade_date, broker, period_start, figures_json, review_json FROM trade_reviews
      WHERE user_id = ? AND status = 'done' AND emailed_at IS NULL AND created_at > ?
      ORDER BY created_at DESC LIMIT 1`,
   )
@@ -457,7 +461,7 @@ async function sendEmails(env: Env, userId: string, to: string): Promise<void> {
     .run();
   if (!marked.meta.changes) return;
   try {
-    await sendEmail(env, to, emailText(row));
+    await sendEmail(env, to, reviewMail(row));
   } catch (e) {
     await env.DB.prepare(`UPDATE trade_reviews SET emailed_at = NULL, email_error = ? WHERE id = ?`)
       .bind(emailProblem(e), row.id)
@@ -465,31 +469,54 @@ async function sendEmails(env: Env, userId: string, to: string): Promise<void> {
   }
 }
 
-export function emailText(row: Omit<StoredReview, "id">): { subject: string; text: string } {
+export function reviewMail(row: Omit<StoredReview, "id">): Mail {
   const f = JSON.parse(row.figures_json) as Figures;
   const r = JSON.parse(row.review_json) as Review;
-  const usd = (v: number) => `${v < 0 ? "-" : ""}$${Math.abs(v).toFixed(2)}`;
-  const section = (title: string, points: string[], none: string) =>
-    [title, ...(points.length ? points.map((p) => `- ${p}`) : [none]), ""].join("\n");
   const simulated = row.broker === "mock";
+  const result = `${sign(f.net_change)}${usd(f.net_change)}`;
+  const since = easternTime(new Date(row.period_start * 1000)).date;
+  // After a missed review the figures cover more than one day, so do not say "today".
+  const span = weekdaysAfter(since, row.trade_date) > 1 ? `since ${shortDate(since)}` : "today";
   return {
-    subject: `Agent Green, ${row.trade_date}: ${usd(f.net_change)} (${simulated ? "simulated" : "paper"})`,
-    text: [
-      ...(simulated ? ["SIMULATED: the prices are invented.", ""] : []),
-      r.headline,
-      "",
-      `Net change: ${usd(f.net_change)}`,
-      `Run so far: ${usd(f.run_net)}`,
-      `Filled: ${f.buys} buys, ${f.sells} sells`,
-      `Checks: ${f.checks}`,
-      "",
-      section("What it did", r.what_it_did, "Nothing."),
-      section("Why it held back", r.why_it_held_back, "Nothing to report."),
-      section("Anything odd", r.anything_odd, "Nothing unusual."),
+    subject: `${result} ${span} · Agent Green, ${shortDate(row.trade_date)}${simulated ? " (simulated)" : ""}`,
+    tone: "good",
+    when: shortDate(row.trade_date, true),
+    warning: simulated ? "Simulated: these prices are invented." : undefined,
+    big: result,
+    bigTone: f.net_change > 0 ? "good" : f.net_change < 0 ? "bad" : undefined,
+    bigNote: `${span}, after costs`,
+    stats: [
+      ["This run", `${sign(f.run_net)}${usd(f.run_net)}`],
+      ...(f.spy_pct == null
+        ? []
+        : [["SPY, same time", `${sign(f.spy_pct)}${Math.abs(f.spy_pct).toFixed(2)}%`] as [string, string]]),
+      ["Buys / sells", `${f.buys} / ${f.sells}`],
+    ],
+    intro: r.headline,
+    sections: [
+      { title: "What it did", points: r.what_it_did, none: "Nothing." },
+      { title: "Why it held back", points: r.why_it_held_back, none: "Nothing to report." },
+      { title: "Anything odd", points: r.anything_odd, none: "Nothing unusual." },
+    ],
+    footer: [
       "Figures come from the app. The words are Claude's and can be wrong.",
       "Paper trading only. Not investment advice.",
-    ].join("\n"),
+    ],
   };
+}
+
+function shortDate(date: string, weekday = false): string {
+  return new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", {
+    timeZone: "UTC", month: "short", day: "numeric", ...(weekday ? { weekday: "short" } : {}),
+  });
+}
+
+function weekdaysAfter(from: string, to: string): number {
+  let n = 0;
+  for (let d = addDays(from, 1); d <= to; d = addDays(d, 1)) {
+    if (![0, 6].includes(new Date(`${d}T12:00:00Z`).getUTCDay())) n++;
+  }
+  return n;
 }
 
 export async function getReviews(env: Env, userId: string) {

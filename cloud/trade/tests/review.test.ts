@@ -331,8 +331,8 @@ describe("failure alerts", () => {
     await check(env, 25, false);
     await watch(env, 37);
     expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ to: "trader@example.com", subject: "Agent Green problem: checks are failing" });
-    expect(sent[0].text).toContain("failing since 2026-12-22 10:05 ET");
+    expect(sent[0]).toMatchObject({ to: "trader@example.com", subject: "Problem: checks are failing · Agent Green" });
+    expect(sent[0].text).toContain("failing since Tue, Dec 22, 10:05 AM ET");
     expect(sent[0].text).toContain("Press Start to begin a new run");
 
     await check(env, 40, true);
@@ -340,7 +340,7 @@ describe("failure alerts", () => {
     await check(env, 60, true);
     await watch(env, 67);
     expect(sent).toHaveLength(2);
-    expect(sent[1].subject).toBe("Agent Green has recovered");
+    expect(sent[1].subject).toBe("Recovered: checks are working again · Agent Green");
   });
 
   it("notices when checks stop running at all", async () => {
@@ -350,8 +350,8 @@ describe("failure alerts", () => {
     expect(sent).toHaveLength(0);
     await watch(env, 37);
     expect(sent).toHaveLength(1);
-    expect(sent[0].subject).toBe("Agent Green problem: checks have stopped");
-    expect(sent[0].text).toContain("since 2026-12-22 10:05 ET");
+    expect(sent[0].subject).toBe("Problem: checks have stopped · Agent Green");
+    expect(sent[0].text).toContain("since Tue, Dec 22, 10:05 AM ET");
   });
 
   it("tries again when the alert itself could not be sent", async () => {
@@ -419,15 +419,15 @@ describe("review email", () => {
   const mail = (send: (m: any) => Promise<unknown>) =>
     ({ REVIEW_EMAIL: { send } as unknown as SendEmail, REVIEW_EMAIL_FROM: "bot@example.com" });
 
-  it("goes once, only to the account's own address, as plain text", async () => {
+  it("goes once, only to the account's own address, with the result first", async () => {
     const sent: any[] = [];
     const env = await setUp(mail(async (m) => { sent.push(m); return { messageId: "1" }; }));
     await runReviews(env, AT);
     await runReviews(env, AT);
     expect(sent).toHaveLength(1);
     expect(sent[0].to).toBe("trader@example.com");
-    expect(sent[0].html).toBeUndefined();
-    expect(sent[0].subject).toBe("Agent Green, 2026-12-21: $3.80 (simulated)");
+    expect(sent[0].subject).toBe("+$3.80 today · Agent Green, Dec 21 (simulated)");
+    expect(sent[0].html).toContain("these prices are invented");
     expect(sent[0].text).toContain("SIMULATED");
     expect(sent[0].text).toContain("Bought and sold AAPL once.");
     expect((await getReviews(env, USER)).reviews[0]!.emailed).toBe(true);
