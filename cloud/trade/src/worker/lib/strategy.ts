@@ -6,7 +6,8 @@ import type { Quote } from "./broker";
  * Average = mean of the bot's own mid prices over the last 2 hours.
  * Buy  when the mid price is at least 0.4% below that average.
  * Sell when it is 0.4% above the entry price (the dip has recovered), or 1.5% below
- *      it, or held 8 hours, or trading or usable quotes are about to stop.
+ *      it, or held 8 hours, or trading or usable quotes are about to stop, or the
+ *      run is over.
  *
  * Keep docs/BOT_STRATEGY.md in step with these numbers. Changing them mid-run
  * makes the scorecard meaningless, so start a new run when you do.
@@ -31,6 +32,8 @@ export type StrategyInput = {
   position: { quantity: number; entryPrice: number; openedAt: number } | null;
   lastSellAt: number | null;
   closingSoon: boolean;
+  /** The run has reached its planned end: sell what is held and buy nothing more. */
+  runOver?: boolean;
 };
 
 export type Signal = {
@@ -62,6 +65,7 @@ export function evaluate(i: StrategyInput): Signal {
 
   if (i.position) {
     const change = mid / i.position.entryPrice - 1;
+    if (i.runOver) return out("sell", "the run is over");
     if (i.closingSoon) return out("sell", "trading or quotes about to stop");
     if (change <= -RULES.stopLoss) {
       return out("sell", `stop loss (${pct(change)})`);
@@ -75,6 +79,7 @@ export function evaluate(i: StrategyInput): Signal {
     return out("hold", `holding (${pct(change)} from entry)`);
   }
 
+  if (i.runOver) return out("hold", "the run is over");
   if (i.average == null || i.samples < RULES.minSamples) {
     return out("hold", `warming up (${i.samples}/${RULES.minSamples} samples)`);
   }

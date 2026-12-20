@@ -416,7 +416,9 @@ async function collectFacts(env: Env, config: BotConfig, broker: string, period:
       open_positions: card.open_positions,
       holding_spy_instead_pct: card.benchmark_pct == null ? null : round(card.benchmark_pct),
       largest_drawdown_dollars: round(card.max_drawdown),
-      pass_mark_pct: card.pass_mark_pct,
+      pass_mark: card.pass_mark_pct == null ? "beat holding SPY" : `${card.pass_mark_pct}% net`,
+      passing_now: card.passing,
+      planned_six_weeks_reached: card.complete,
     },
   };
   return { figures, data };

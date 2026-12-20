@@ -20,7 +20,7 @@ const ENTRY_SHARE = 1 / 2;
 export const MAX_SYMBOLS = 12;
 /** Keeps one tick inside D1's free limit of 50 queries. The rest go out on the next tick. */
 const MAX_ORDERS_PER_TICK = 8;
-/** The planned length of a run. The bot keeps going; the Bot page says it is time to judge it. */
+/** The planned length of a run. The bot then sells what it holds and turns itself off. */
 const RUN_SECONDS = 6 * 7 * 86400;
 const LOCK_SECONDS = 240;
 const STALE_ORDER_SECONDS = 8 * 60;
@@ -164,6 +164,7 @@ async function tick(env: Env, userId: string, now: Date, nowSec: number): Promis
   const fills = await loadFills(db, userId, broker.name, runStart);
   const { openLots } = scoreFills(fills, {});
   const held = new Set(openLots.map((l) => l.symbol));
+  const runOver = nowSec - runStart >= RUN_SECONDS;
   // Symbols still held are always managed, even if removed from the list.
   const symbols = [...new Set([BENCHMARK, ...config.symbols, ...held])];
 
@@ -200,6 +201,7 @@ async function tick(env: Env, userId: string, now: Date, nowSec: number): Promis
         : null,
       lastSellAt: sells.at(-1)?.at ?? null,
       closingSoon: info.closingSoon,
+      runOver,
     });
     return { symbol, quantity, signal };
   });
@@ -303,7 +305,23 @@ async function tick(env: Env, userId: string, now: Date, nowSec: number): Promis
     )
     .run();
 
-  return { session: info.session, decisions: log.length, orders: sent, error };
+  // Off only once nothing is left to sell or follow up, so the last sale is always scored.
+  // Shares sold by hand are gone from the account and must not keep the run open.
+  const done =
+    runOver && !sent && !waiting.size && !error && [...held].every((s) => (inAccount.get(s) ?? 0) < 1);
+  if (done) {
+    await db
+      .prepare(`UPDATE trade_bot_config SET enabled = 0, updated_at = ? WHERE user_id = ? AND run_started_at = ?`)
+      .bind(nowSec, userId, runStart)
+      .run();
+  }
+  return {
+    session: info.session,
+    decisions: log.length,
+    orders: sent,
+    note: done ? "run finished" : undefined,
+    error,
+  };
 }
 
 async function stillEnabled(db: D1Database, userId: string): Promise<boolean> {
@@ -450,6 +468,7 @@ export async function getScorecard(db: D1Database, config: BotConfig) {
   const { sessions, total, openLots } = await scoreRun(db, ...args, fills);
   const capital = config.max_position_usd * config.max_open_positions;
   const netPct = (total.net_pnl / capital) * 100;
+  const benchmarkPct = firstPrice && lastPrice ? (lastPrice.price / firstPrice.price - 1) * 100 : null;
   return {
     started_at: config.run_started_at,
     last_at: last?.at ?? null,
@@ -460,11 +479,17 @@ export async function getScorecard(db: D1Database, config: BotConfig) {
     open_positions: new Set(openLots.map((l) => l.symbol)).size,
     total,
     net_pct: netPct,
-    benchmark_pct: firstPrice && lastPrice ? (lastPrice.price / firstPrice.price - 1) * 100 : null,
+    benchmark_pct: benchmarkPct,
     max_drawdown: last?.max_drawdown ?? 0,
     sessions,
     pass_mark_pct: config.pass_mark_pct,
-    passing: config.pass_mark_pct == null ? null : netPct >= config.pass_mark_pct,
+    // With no fixed pass mark, the run has to beat holding SPY.
+    passing:
+      config.pass_mark_pct != null
+        ? netPct >= config.pass_mark_pct
+        : benchmarkPct == null
+          ? null
+          : netPct > benchmarkPct,
   };
 }
 
@@ -491,6 +516,14 @@ export async function startBot(
   const nowSec = Math.floor(now.getTime() / 1000);
   const changed = config.run_broker !== broker.name || config.run_started_at == null;
 
+  const over = !changed && nowSec - config.run_started_at! >= RUN_SECONDS;
+  if (over && !newRun) {
+    // Resuming is still allowed while something is held, so the bot can sell it.
+    const fills = await loadFills(db, userId, broker.name, config.run_started_at!);
+    if (!scoreFills(fills, {}).openLots.length) {
+      return { ok: false, error: "This run has finished. Start a new run instead" };
+    }
+  }
   if (newRun && !changed) {
     const fills = await loadFills(db, userId, broker.name, config.run_started_at!);
     const open = await db

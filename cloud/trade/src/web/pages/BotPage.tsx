@@ -16,6 +16,7 @@ const usd = (v: number) =>
   `${v < 0 ? "−" : ""}$${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const pct = (v: number | null) => (v == null ? "—" : `${v < 0 ? "−" : ""}${Math.abs(v).toFixed(2)}%`);
 const tone = (v: number | null) => (v == null || v === 0 ? undefined : v > 0 ? "gain" : "loss");
+const verdict = (passing: boolean | null) => (passing == null ? "no result" : passing ? "Pass" : "Fail");
 const when = (s: number | null) =>
   s == null
     ? "never"
@@ -62,6 +63,7 @@ export function BotPage() {
   if (!status) return <p className={error ? "error" : "muted"}>{error ?? "Loading…"}</p>;
   const { config, scorecard: card } = status;
   const running = config.enabled === 1;
+  const finished = card?.complete === true && !running && card.open_positions === 0;
 
   return (
     <div>
@@ -96,9 +98,11 @@ export function BotPage() {
             </button>
           ) : (
             <>
-              <button type="button" disabled={busy} onClick={() => void act(() => api.startBot(false))}>
-                {card ? "Resume run" : "Start"}
-              </button>
+              {!finished && (
+                <button type="button" disabled={busy} onClick={() => void act(() => api.startBot(false))}>
+                  {card ? "Resume run" : "Start"}
+                </button>
+              )}
               {card && (
                 <button type="button" className="secondary" disabled={busy} onClick={() => void act(() => api.startBot(true))}>
                   Start a new run
@@ -108,19 +112,19 @@ export function BotPage() {
           )}
         </div>
         <p className="muted small">
-          Stopping blocks new orders and cancels open ones. It does not sell positions the bot already holds.
+          Stopping blocks new orders and cancels open ones. It does not sell positions the bot already holds. After six weeks the bot sells everything and turns itself off.
         </p>
       </div>
 
-      {card?.complete && running && (
+      {card?.complete && (
         <p className="notice" role="status">
-          <strong>This run has reached six weeks.</strong>{" "}
-          It made {pct(card.net_pct)} after costs.{" "}
-          {card.pass_mark_pct == null
-            ? "No pass mark was set."
-            : `That is ${card.passing ? "at or above" : "below"} your pass mark of ${pct(card.pass_mark_pct)}.`}{" "}
-          {card.benchmark_pct != null && `Holding SPY would have made ${pct(card.benchmark_pct)}. `}
-          The bot keeps trading until you stop it.
+          <strong>
+            {finished ? `This run is finished: ${verdict(card.passing).toLowerCase()}.` : "This run has reached six weeks."}
+          </strong>{" "}
+          It made {pct(card.net_pct)} after costs
+          {card.benchmark_pct != null && `, and holding SPY would have made ${pct(card.benchmark_pct)}`}.
+          {running && " The bot is selling what it holds, then it turns itself off."}
+          {!running && !finished && " It still holds shares. Press Resume run to let it sell them and finish."}
         </p>
       )}
 
@@ -135,8 +139,9 @@ export function BotPage() {
             <Stat label="Holding SPY instead" value={pct(card.benchmark_pct)} tone={tone(card.benchmark_pct)} />
             <Stat label="Largest drawdown" value={usd(card.max_drawdown)} />
             <Stat
-              label="Pass mark"
-              value={card.pass_mark_pct == null ? "Not set" : `${pct(card.pass_mark_pct)} · ${card.passing ? "above" : "below"}`}
+              label={`Pass mark: ${card.pass_mark_pct == null ? "beat SPY" : pct(card.pass_mark_pct)}`}
+              value={card.passing == null ? "—" : finished ? verdict(card.passing) : `${card.passing ? "Ahead" : "Behind"} so far`}
+              tone={card.passing == null ? undefined : card.passing ? "gain" : "loss"}
             />
           </div>
           <div className="table-scroll">
@@ -316,7 +321,7 @@ function Settings({ status, disabled, onSave }: {
           {field("max_position_usd", "Most per position ($)")}
           {field("max_open_positions", "Most open positions")}
           {field("max_orders_per_day", "Most orders per day")}
-          {field("pass_mark_pct", "Pass mark for the run (% net, optional)")}
+          {field("pass_mark_pct", "Pass mark (% net). Blank means beat SPY")}
         </div>
         <p className="muted small">
           Half of the daily orders are kept for selling. The other half is shared evenly between the {status.traded_sessions.length} sessions the bot trades. The daily limit never blocks a sale.

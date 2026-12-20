@@ -10,7 +10,7 @@ Every 5 minutes, for each symbol on the list, using the middle of the bid and as
 
 - **Average:** the bot's own prices for that symbol over the last 2 hours. It needs at least 12 samples, so the first hour of a run only watches.
 - **Buy** when the price is 0.4% or more below the average, unless the spread is wider than 0.25%, or the bot sold that symbol in the last hour.
-- **Sell** when the position is up 0.4%, down 1.5%, has been held 8 hours, or trading or usable quotes stop within 30 minutes (see Sessions).
+- **Sell** when the position is up 0.4%, down 1.5%, has been held 8 hours, trading or usable quotes stop within 30 minutes (see Sessions), or the run is over.
 - Long only, whole shares, the same rule in every session.
 
 ### Sessions
@@ -22,6 +22,10 @@ With `ALPACA_DATA_PLAN=plus` it trades all four sessions, and only sells off ahe
 ### Orders
 
 Orders are limit orders priced to fill at once: at the ask to buy, at the bid to sell. One still unfilled about 8 minutes later is cancelled.
+
+### End of the run
+
+Six weeks after a new run is started, the bot stops buying and sells what it holds at the next checks with usable quotes. Once nothing is held and no order is open, it turns itself off. Time spent stopped still counts toward the six weeks.
 
 ## Limits (set on the Bot page)
 
@@ -43,6 +47,7 @@ Do not trade the bot's symbols by hand in the same account. The bot never sells 
 
 - **Net profit:** the paper fill price, minus half the bid-ask spread at decision time for every fill. Orders already pay the spread, so this is a deliberate extra charge for paper fills being too generous.
 - **By session:** a trade counts toward the session it was opened in.
+- **Pass mark:** net profit, as a percentage, must be higher than the benchmark's. A fixed percentage can be set on the Bot page instead.
 - **Percentages:** of the most the bot may have invested (position limit times number of positions).
 - **Benchmark:** SPY's price change over the same period, without dividends.
 - **Drawdown:** largest fall from a previous high, measured every 5 minutes.
