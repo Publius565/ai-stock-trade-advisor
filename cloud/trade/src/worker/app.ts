@@ -61,7 +61,7 @@ export function createApp() {
   });
 
   app.get("/api/health", (c) =>
-    c.json({ ok: true, app: "trade-advisor", env: "local-mvp" }),
+    c.json({ ok: true, app: "trade-advisor" }),
   );
 
   app.post("/api/auth/login", async (c) => {

@@ -8,7 +8,8 @@
     "directory": "./dist/client",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    // The Worker sees every request, so it can redirect plain HTTP, pages included.
+    "run_worker_first": true
   },
   // Agent Green's own database. It used to point at Publiusly's production database;
   // never put that binding back. Add "database_id" when the remote one is created.
