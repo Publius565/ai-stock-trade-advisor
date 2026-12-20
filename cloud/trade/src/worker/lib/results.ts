@@ -4,13 +4,19 @@ import { brokerName, createBroker } from "./broker";
 import { getForecastDays } from "./forecast";
 import { easternTime } from "./session";
 
-export type BotFill = {
+export type Fill = {
   symbol: string;
   side: "buy" | "sell";
   quantity: number;
   price: number;
+  /** For sales: shares and average cost at the broker just before. Null on orders from before these were saved. */
+  held_before: number | null;
+  cost_before: number | null;
   at: number; // unix seconds
 };
+
+/** Share counts this close are the same: orders are rounded to a millionth of a share. */
+const SAME_SHARES = 1e-4;
 
 /** One stock sold on one day, against the average price paid for it. */
 export type ClosedTrade = {
@@ -23,39 +29,48 @@ export type ClosedTrade = {
 };
 
 /**
- * Profit on every sale, from fills in time order. A sale sent as several orders on one day
- * counts once, so retries do not add wins or losses. Selling more than was bought means the
- * cost is not known, after a stock split for example, so that sale is left out.
+ * Profit on the bot's sales, against the average price paid. Fills come in the order they were
+ * sent. A sale sent as several orders on one day counts once, so retries do not add wins or losses.
+ *
+ * The cost is added up from the bot's own purchases while the broker holds the same number of
+ * shares. When it does not, something else changed the holding, such as a stock split or a trade
+ * by hand, and the broker's average cost is used. It is not used every time, because the broker
+ * works it out differently after a partial sale and the profits would not add up.
+ * A sale whose cost is not known is left out.
  */
-export function closedTrades(fills: BotFill[]): ClosedTrade[] {
-  const held = new Map<string, { quantity: number; paid: number }>();
+export function closedTrades(fills: Fill[]): ClosedTrade[] {
+  const held = new Map<string, { shares: number; paid: number }>();
   const trades = new Map<string, ClosedTrade>();
   for (const f of fills) {
-    const h = held.get(f.symbol) ?? { quantity: 0, paid: 0 };
-    held.set(f.symbol, h);
+    const own = held.get(f.symbol) ?? { shares: 0, paid: 0 };
     if (f.side === "buy") {
-      h.paid = (h.quantity * h.paid + f.quantity * f.price) / (h.quantity + f.quantity);
-      h.quantity += f.quantity;
+      const shares = own.shares + f.quantity;
+      held.set(f.symbol, { shares, paid: (own.shares * own.paid + f.quantity * f.price) / shares });
       continue;
     }
-    if (f.quantity > h.quantity + 1e-4) {
+    const shares = f.held_before ?? own.shares;
+    const paid = Math.abs(own.shares - shares) <= shares * SAME_SHARES ? own.paid : f.cost_before;
+    const left = shares - f.quantity;
+    if (!paid || left < -shares * SAME_SHARES) {
       held.delete(f.symbol);
       continue;
     }
-    const { quantity } = f;
-    h.quantity = Math.max(0, h.quantity - quantity);
+    if (left > shares * SAME_SHARES) held.set(f.symbol, { shares: left, paid });
+    else held.delete(f.symbol);
+
     const day = easternTime(new Date(f.at * 1000)).date;
-    const t = trades.get(`${day} ${f.symbol}`) ?? { day, symbol: f.symbol, quantity: 0, paid: 0, sold: 0, profit: 0 };
-    const total = t.quantity + quantity;
-    trades.set(`${day} ${f.symbol}`, {
+    const key = `${day} ${f.symbol}`;
+    const t = trades.get(key) ?? { day, symbol: f.symbol, quantity: 0, paid: 0, sold: 0, profit: 0 };
+    const quantity = t.quantity + f.quantity;
+    trades.set(key, {
       ...t,
-      quantity: total,
-      paid: (t.paid * t.quantity + h.paid * quantity) / total,
-      sold: (t.sold * t.quantity + f.price * quantity) / total,
-      profit: t.profit + quantity * (f.price - h.paid),
+      quantity,
+      paid: (t.paid * t.quantity + paid * f.quantity) / quantity,
+      sold: (t.sold * t.quantity + f.price * f.quantity) / quantity,
+      profit: t.profit + f.quantity * (f.price - paid),
     });
   }
-  return [...trades.values()];
+  return [...trades.values()].sort((a, b) => a.day.localeCompare(b.day));
 }
 
 /** Everything the Home page charts, for the current run. The page picks the time period. */
@@ -71,17 +86,19 @@ export async function getResults(env: Env, userId: string, now: Date) {
       )
       .bind(userId, config.run_broker, config.run_started_at)
       .all<{ day: string; value: number; spy_pct: number | null; list_pct: number | null }>(),
-    // A cancelled order can still have sold part of what it asked for.
+    // A cancelled order can still have filled in part. In the order they were sent, because a fill
+    // can be recorded late.
     env.DB
       .prepare(
-        `SELECT symbol, side, filled_quantity AS quantity, filled_price AS price, COALESCE(filled_at, created_at) AS at
+        `SELECT symbol, side, filled_quantity AS quantity, filled_price AS price, held_before, cost_before,
+                COALESCE(filled_at, created_at) AS at
          FROM trade_orders
          WHERE user_id = ? AND broker = ? AND created_at >= ? AND source = 'bot'
            AND filled_quantity > 0 AND filled_price IS NOT NULL
-         ORDER BY at, rowid`,
+         ORDER BY created_at, rowid`,
       )
       .bind(userId, config.run_broker, config.run_started_at)
-      .all<BotFill>(),
+      .all<Fill>(),
     getHoldings(env, config, now),
     getForecastDays(env.DB, started),
   ]);
