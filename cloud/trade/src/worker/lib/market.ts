@@ -23,6 +23,7 @@ const ASSETS_URL = "https://paper-api.alpaca.markets/v2/assets?asset_class=us_eq
 /** The free plan allows 200 requests a minute, and the bot shares it. */
 const PAUSE_MS = 350;
 const SYMBOLS_PER_REQUEST = 200;
+const DELAY_MS = 16 * 60_000;
 
 type Bar = { t: string; c: number; v: number; vw?: number };
 
@@ -45,7 +46,7 @@ export class AlpacaMarket implements Market {
   async getDollarsTraded(symbols: string[], month: string) {
     const out: Record<string, number> = {};
     const last = addDays(nextMonth(month), -1);
-    await this.bars(symbols, { timeframe: "1Month", start: `${month}-01`, end: last, adjustment: "split" }, (s, bars) => {
+    await this.bars(symbols, { timeframe: "1Month", start: `${month}-01`, adjustment: "split" }, last, (s, bars) => {
       for (const b of bars) out[s] = (out[s] ?? 0) + b.v * (b.vw ?? b.c);
     });
     return out;
@@ -53,21 +54,23 @@ export class AlpacaMarket implements Market {
 
   async getCloses(symbols: string[], from: string, to: string, adjust: "all" | "split") {
     const out: Record<string, Close[]> = {};
-    await this.bars(symbols, { timeframe: "1Day", start: from, end: to, adjustment: adjust }, (s, bars) => {
+    await this.bars(symbols, { timeframe: "1Day", start: from, adjustment: adjust }, to, (s, bars) => {
       (out[s] ??= []).push(...bars.map((b) => ({ date: b.t.slice(0, 10), close: b.c })));
     });
     return out;
   }
 
-  private async bars(symbols: string[], query: Record<string, string>, each: (symbol: string, bars: Bar[]) => void) {
+  private async bars(symbols: string[], query: Record<string, string>, to: string, each: (symbol: string, bars: Bar[]) => void) {
     for (let i = 0; i < symbols.length; i += SYMBOLS_PER_REQUEST) {
       let token: string | null = null;
       do {
         const params = new URLSearchParams({
           ...query,
           symbols: symbols.slice(i, i + SYMBOLS_PER_REQUEST).join(","),
-          // All exchanges. Free for anything older than 15 minutes.
+          // All exchanges. Free for anything older than 15 minutes, so never ask for later than that.
           feed: "sip",
+          // Bars are stamped midnight in New York, so this ends just before the next one.
+          end: new Date(Math.min(Date.now() - DELAY_MS, Date.parse(`${addDays(to, 1)}T03:59:59Z`))).toISOString(),
           limit: "10000",
           ...(token ? { page_token: token } : {}),
         });

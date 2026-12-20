@@ -128,7 +128,7 @@ describe("past prices from Alpaca", () => {
     expect(await m.getDollarsTraded(symbols, "2026-11")).toEqual({ A0: 90, A200: 90 });
     expect(calls).toHaveLength(4);
     expect(calls.every((u) => u.hostname === "data.alpaca.markets" && u.searchParams.get("feed") === "sip")).toBe(true);
-    expect(calls[0]!.searchParams.get("end")).toBe("2026-11-30");
+    expect(calls[0]!.searchParams.get("end")).toBe("2026-12-01T03:59:59.000Z");
     expect(await m.getCloses(["A0"], "2026-11-01", "2026-11-30", "all")).toEqual({
       A0: [{ date: "2026-11-30", close: 10 }, { date: "2026-11-30", close: 12 }],
     });

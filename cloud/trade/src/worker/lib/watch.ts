@@ -1,6 +1,7 @@
 import type { Env } from "../types";
 import { emailOn, emailProblem, sendEmail, type Mail } from "./email";
 import { runReviews } from "./review";
+import { recordDay } from "./scorecard";
 import { ensureStockList } from "./stocklist";
 
 /**
@@ -20,6 +21,12 @@ export async function runWatch(env: Env, scheduledAt: Date): Promise<void> {
   } catch (e) {
     console.error(JSON.stringify({ event: "watch_failed", message: e instanceof Error ? e.message : String(e) }));
   }
+  try {
+    const note = await recordDay(env, scheduledAt);
+    if (note.startsWith("recorded")) console.log(JSON.stringify({ event: "scorecard", note }));
+  } catch (e) {
+    console.error(JSON.stringify({ event: "scorecard_failed", message: e instanceof Error ? e.message : String(e) }));
+  }
   if (isReviewTime(scheduledAt)) await runReviews(env, scheduledAt);
   try {
     const note = await ensureStockList(env, env.ALPACA_API_KEY ? new Date() : scheduledAt);
@@ -30,12 +37,12 @@ export async function runWatch(env: Env, scheduledAt: Date): Promise<void> {
 }
 
 /**
- * After the 4 PM ET close in both winter and summer time, and before the 8 PM start of
- * the next trading day. The first slot normally does it; the rest are second chances.
+ * After the 4 PM ET close and the day's scorecard entry, in both winter and summer time,
+ * and before 8 PM. The first slot normally does it; the rest are second chances.
  */
 export function isReviewTime(at: Date): boolean {
   const weekday = at.getUTCDay() >= 1 && at.getUTCDay() <= 5;
-  return weekday && [21, 22].includes(at.getUTCHours()) && [22, 52].includes(at.getUTCMinutes());
+  return weekday && ((at.getUTCHours() === 21 && at.getUTCMinutes() === 52) || at.getUTCHours() === 22);
 }
 
 type Watched = {
