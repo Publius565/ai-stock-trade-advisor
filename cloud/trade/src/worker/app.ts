@@ -22,6 +22,7 @@ import {
   syncOrders,
   syncPositions,
 } from "./lib/orders";
+import { getReviews } from "./lib/review";
 import { fetchMovers } from "./lib/scanner";
 
 type Variables = { user: AuthUser };
@@ -447,6 +448,8 @@ export function createApp() {
       decisions,
     });
   });
+
+  app.get("/api/bot/reviews", async (c) => c.json(await getReviews(c.env, c.get("user").id)));
 
   app.put("/api/bot/settings", async (c) => {
     const user = c.get("user");

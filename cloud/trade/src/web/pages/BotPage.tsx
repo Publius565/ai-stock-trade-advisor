@@ -1,5 +1,5 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
-import { api, type BotStatus } from "../api";
+import { api, type BotReviews, type BotStatus } from "../api";
 
 // The bot only checks every 5 minutes, and each refresh reads the whole run's trades.
 const REFRESH_MS = 120_000;
@@ -112,6 +112,18 @@ export function BotPage() {
         </p>
       </div>
 
+      {card?.complete && running && (
+        <p className="notice" role="status">
+          <strong>This run has reached six weeks.</strong>{" "}
+          It made {pct(card.net_pct)} after costs.{" "}
+          {card.pass_mark_pct == null
+            ? "No pass mark was set."
+            : `That is ${card.passing ? "at or above" : "below"} your pass mark of ${pct(card.pass_mark_pct)}.`}{" "}
+          {card.benchmark_pct != null && `Holding SPY would have made ${pct(card.benchmark_pct)}. `}
+          The bot keeps trading until you stop it.
+        </p>
+      )}
+
       {card && (
         <div className="panel">
           <h3>Scorecard</h3>
@@ -157,6 +169,8 @@ export function BotPage() {
         </div>
       )}
 
+      <Reviews />
+
       <Settings key={String(running)} status={status} disabled={running || busy} onSave={(s) => act(() => api.saveBotSettings(s))} />
 
       <div className="panel">
@@ -191,6 +205,63 @@ export function BotPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+function Reviews() {
+  const [data, setData] = useState<BotReviews | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    // Written once a day, so loading it with the page is enough.
+    api.getReviews().then(setData, (e: Error) => setError(e.message));
+  }, []);
+  if (error) return <p className="error" role="alert">Daily review could not load: {error}</p>;
+  if (!data) return null;
+  return (
+    <div className="panel">
+      <h3>Daily review</h3>
+      <p className="muted small">
+        Claude reads the bot's log after the 4 PM ET close and sums up the day. It cannot trade or change settings, and its wording can be wrong.
+      </p>
+      {!data.enabled && <p className="muted">Off. It starts once a Claude API key is added.</p>}
+      {data.problem && <p className="error" role="alert">Last review: {data.problem}</p>}
+      {data.enabled && data.reviews.length === 0 && (
+        <p className="muted">Nothing yet. The first one comes after the bot's first trading day.</p>
+      )}
+      {data.reviews.map((r, i) => (
+        <details key={r.id} open={i === 0} className="review">
+          <summary>
+            {new Date(`${r.trade_date}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}
+            {" · "}
+            <span className={tone(r.figures.net_change)}>{usd(r.figures.net_change)}</span>
+            {r.simulated && " · simulated prices"}
+          </summary>
+          <p>{r.review.headline}</p>
+          <p className="muted small">
+            {r.figures.buys} buys and {r.figures.sells} sells filled, {r.figures.checks} checks. Run so far: {usd(r.figures.run_net)}.
+            {r.emailed && " Emailed."}
+          </p>
+          <Points title="What it did" points={r.review.what_it_did} none="Nothing." />
+          <Points title="Why it held back" points={r.review.why_it_held_back} none="Nothing to report." />
+          <Points title="Anything odd" points={r.review.anything_odd} none="Nothing unusual." />
+        </details>
+      ))}
+      {data.enabled && (
+        <p className="muted small">
+          Claude cost this month: about ${data.spent_usd.toFixed(2)} of the ${data.cap_usd} limit. Reviews pause at the limit; trading does not.
+          {!data.email_enabled && " Email is not set up."}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Points({ title, points, none }: { title: string; points: string[]; none: string }) {
+  return (
+    <>
+      <h4>{title}</h4>
+      {points.length ? <ul>{points.map((p) => <li key={p}>{p}</li>)}</ul> : <p className="muted">{none}</p>}
+    </>
   );
 }
 

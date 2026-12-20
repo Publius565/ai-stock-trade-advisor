@@ -5,3 +5,7 @@
 # ALPACA_BASE_URL=https://paper-api.alpaca.markets
 # ALPACA_DATA_PLAN=basic
 # ALPHA_VANTAGE_API_KEY=
+
+# Optional: a daily review written by Claude. Uses Claude Console credits.
+# ANTHROPIC_API_KEY=
+# REVIEW_EMAIL_FROM=
