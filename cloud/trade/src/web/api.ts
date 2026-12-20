@@ -97,9 +97,24 @@ export type BotReviews = {
 /** Sent when the server no longer accepts the session, so the app can ask for a sign-in. */
 export const SIGNED_OUT = "agent-green:signed-out";
 
-/** With this header, Cloudflare Access answers 401 when its own sign-in has run out, instead of redirecting. */
-const send = (path: string, init: RequestInit = {}) =>
-  fetch(path, { ...init, headers: { ...init.headers, "X-Requested-With": "XMLHttpRequest" } });
+/** An action that Cloudflare Access turned away. While set, nothing reloads the page, so the message stays. */
+let notDone: string | null = null;
+
+/**
+ * Every request to the app. With X-Requested-With, Cloudflare Access answers 401 when its own
+ * sign-in has run out, instead of redirecting. The app marks its own answers with X-Agent-Green.
+ */
+async function send(path: string, init: RequestInit = {}): Promise<Response> {
+  const res = await fetch(path, { ...init, headers: { ...init.headers, "X-Requested-With": "XMLHttpRequest" } });
+  if (res.status !== 401 || res.headers.has("X-Agent-Green")) return res;
+  // A press of Stop must never vanish in a reload: say that it did not happen.
+  if (init.method && init.method !== "GET") {
+    notDone = "Not done: your Cloudflare sign-in has ended. Reload the page, then try again.";
+  }
+  if (notDone) throw new Error(notDone);
+  reloadForAccess();
+  throw new Error("Your Cloudflare sign-in has ended. Reload the page.");
+}
 
 /** Only a full page load can show the Access sign-in. Once a minute at most, so it can never loop. */
 function reloadForAccess() {
@@ -110,10 +125,6 @@ function reloadForAccess() {
 }
 
 async function parseJson<T>(res: Response): Promise<T> {
-  if (res.status === 401 && !res.headers.has("X-Agent-Green")) {
-    reloadForAccess();
-    throw new Error("Your Cloudflare sign-in has ended. Reload the page.");
-  }
   if (res.status === 401) window.dispatchEvent(new Event(SIGNED_OUT));
   const data = (await res.json()) as T & { error?: string };
   if (!res.ok) {

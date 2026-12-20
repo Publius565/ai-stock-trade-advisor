@@ -7,7 +7,8 @@ import { isLocal } from "./security";
  * for them. Checking that token here too means that nobody gets in if the Access policy is
  * ever deleted, or the app becomes reachable at an address that Access does not cover.
  *
- * Off until both settings are set. One without the other is a mistake, and closes the app.
+ * ACCESS_REQUIRED in wrangler.jsonc is "false" until Access is set up. With any other value,
+ * a missing setting closes the app. So does one setting without the other, whatever it says.
  * The bot's schedule does not come in over the web, so it is never affected.
  */
 
@@ -21,10 +22,11 @@ let keys: { url: string; get: JWTVerifyGetKey } | undefined;
 export async function accessProblem(request: Request, env: Env): Promise<Response | null> {
   const team = env.ACCESS_TEAM_DOMAIN?.trim();
   const audience = env.ACCESS_AUD?.trim();
-  if ((!team && !audience) || isLocal(new URL(request.url).hostname)) return null;
+  if (isLocal(new URL(request.url).hostname)) return null;
+  if (!team && !audience && env.ACCESS_REQUIRED === "false") return null;
 
   const issuer = teamAddress(team);
-  if (!issuer || !audience) return refuse(request, 503, "settings", "Cloudflare Access is only half set up, so the app is closed.");
+  if (!issuer || !audience) return refuse(request, 503, "settings", "Cloudflare Access is not set up correctly, so the app is closed.");
 
   const token = request.headers.get(TOKEN_HEADER);
   if (!token) return refuse(request, 403, "no_token", "Open this app through Cloudflare Access.");

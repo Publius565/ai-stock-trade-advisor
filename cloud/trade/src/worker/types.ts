@@ -21,6 +21,8 @@ export interface Env {
   REVIEW_EMAIL_FROM?: string;
   /** The hosted app's https address, for the button in emails. */
   APP_URL?: string;
+  /** "false" only until Cloudflare Access is set up. Anything else: no Access settings, no app. */
+  ACCESS_REQUIRED?: string;
   /** Cloudflare Access, the second sign-in step: https://<team>.cloudflareaccess.com. Set both or neither. */
   ACCESS_TEAM_DOMAIN?: string;
   /** The "Application Audience (AUD) Tag" of the app in Cloudflare Access. */

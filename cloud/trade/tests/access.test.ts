@@ -28,7 +28,7 @@ beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.stubGlobal("fetch", async (url: string | URL | Request) => { fetched.push(String(url)); return certs(); });
   env = {
-    DB: testDb(), APP_ID: "trade", SESSION_TTL_SECONDS: "3600", ALLOW_SIMULATED: "true",
+    DB: testDb(), APP_ID: "trade", SESSION_TTL_SECONDS: "3600", ALLOW_SIMULATED: "true", ACCESS_REQUIRED: "false",
     ACCESS_TEAM_DOMAIN: team, ACCESS_AUD: AUD, ASSETS: { fetch: async () => new Response("page") },
   } as unknown as Env;
 });
@@ -100,10 +100,28 @@ describe("Cloudflare Access check", () => {
     expect(fetched).toEqual([]);
   });
 
-  it("is off when neither setting is there, and on this computer", async () => {
+  it("is off only on this computer, or when the settings are missing on purpose", async () => {
     expect((await get("/", undefined, "http://127.0.0.1:8787")).status).toBe(200);
     env = { ...env, ACCESS_AUD: undefined, ACCESS_TEAM_DOMAIN: undefined } as Env;
     expect((await get("/")).status).toBe(200);
+    for (const ACCESS_REQUIRED of ["true", "", undefined, "False"]) {
+      env = { ...env, ACCESS_REQUIRED } as Env;
+      expect((await get("/", await token())).status, String(ACCESS_REQUIRED)).toBe(503);
+    }
+  });
+
+  it("marks the app's own answers, so the page can tell them from Cloudflare's", async () => {
+    const jwt = await token();
+    expect((await get("/api/auth/me", jwt)).headers.get("X-Agent-Green")).toBe("1");
+    expect((await get("/api/auth/me")).headers.has("X-Agent-Green")).toBe(false);
+  });
+
+  it("accepts only the signature type Cloudflare uses", async () => {
+    const other = await generateKeyPair("PS256");
+    const { alg: _, ...plain } = await exportJWK(other.publicKey);
+    certs = () => Response.json({ keys: [jwk, { ...plain, kid: "k3" }] });
+    const jwt = await new SignJWT({ email: "me@example.com" }).setProtectedHeader({ alg: "PS256", kid: "k3" }).setIssuer(team).setAudience(AUD).setExpirationTime("1h").sign(other.privateKey);
+    expect((await get("/", jwt)).status).toBe(403);
   });
 
   it("never touches the bot's schedule", async () => {

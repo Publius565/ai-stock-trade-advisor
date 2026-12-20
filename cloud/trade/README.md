@@ -120,8 +120,14 @@ The second sign-in step. Do it in this order, because the two settings close the
 3. Open the app in a private window. Cloudflare should ask you to sign in before the app's own page appears.
 4. Copy the **Application Audience (AUD) Tag** from the application's settings in Zero Trust.
 5. `npx wrangler secret put ACCESS_AUD`, then the same for `ACCESS_TEAM_DOMAIN` with `https://<team>.cloudflareaccess.com`. With only one of them set, the app stays closed.
+6. Reload the app, sign in, and check that the Bot page loads. Keep the terminal open until it does.
+7. Set `ACCESS_REQUIRED` to `"true"` in `wrangler.jsonc` through a pull request, and deploy. From then on a missing setting closes the app instead of switching the check off.
 
-**Locked out?** `npx wrangler secret delete` both settings. The bot's schedule is not affected, and its positions can always be managed on Alpaca's own site.
+**Locked out?**
+
+- **The app says** that Cloudflare Access "could not confirm who you are" or "is not set up correctly": correct the two settings. To switch the app's check off instead, set `ACCESS_REQUIRED` to `"false"`, deploy, and `npx wrangler secret delete` both settings.
+- **Cloudflare's own sign-in page refuses you:** correct the policy in the dashboard. If you turn Access off there, switch the app's check off too, or it refuses everyone.
+- **Stop the bot without the page:** `npx wrangler d1 execute agent-green-db --remote --command "UPDATE trade_bot_config SET enabled = 0"`, then cancel open orders on Alpaca's own site. The bot's schedule keeps running while you are locked out, so do this first if it matters.
 
 ### Update it
 
