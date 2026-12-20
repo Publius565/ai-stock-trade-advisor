@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/worker/app";
 import { AlpacaBroker } from "../src/worker/lib/alpaca";
-import { getConfig, getScorecard, parseSettings, runTick, saveSettings, startBot, stopBot } from "../src/worker/lib/bot";
+import { getConfig, getScorecard, parseSettings, recentDecisions, runTick, saveSettings, startBot, stopBot } from "../src/worker/lib/bot";
 import { assertPaperOnly, brokerName, createBroker, type Quote } from "../src/worker/lib/broker";
 import { MockBroker } from "../src/worker/lib/mock";
 import { orderProblem, roundPrice, submitOrder, syncOrders } from "../src/worker/lib/orders";
@@ -321,6 +321,23 @@ describe("the loop, on the simulated broker", () => {
       const detail = plan.results.map((r) => r.detail).join("; ");
       expect(detail).toMatch(/SEARCH .* USING .*INDEX/);
       if (!/AVG\(mid\)/.test(sql)) expect(detail).not.toMatch(/TEMP B-TREE/);
+    }
+  });
+
+  it("reads only the newest decisions and today's orders, however long the run", async () => {
+    const seen: string[] = [];
+    const db = env.DB;
+    const spied = { ...env, DB: { prepare: (sql: string) => { seen.push(sql); return db.prepare(sql); }, batch: db.batch } as unknown as D1Database };
+    await runFor(spied, start, 6);
+    for (const tradesOnly of [false, true]) await recentDecisions(spied.DB, USER, tradesOnly);
+    const queries = seen.filter((sql) => /SELECT[\s\S]*FROM trade_(decisions|orders)/.test(sql) && /ORDER BY id DESC|COUNT\(\*\) AS total/.test(sql));
+    expect(queries.length).toBeGreaterThanOrEqual(3);
+    for (const sql of queries) {
+      const plan = await db.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...Array((sql.match(/\?/g) ?? []).length).fill(1)).all<{ detail: string }>();
+      const detail = plan.results.map((r) => r.detail).join("; ");
+      expect(detail, sql).not.toMatch(/TEMP B-TREE/);
+      // Today's orders: the index must narrow by time, not just by account.
+      if (/COUNT\(\*\) AS total/.test(sql)) expect(detail, sql).toMatch(/created_at>\?/);
     }
   });
 

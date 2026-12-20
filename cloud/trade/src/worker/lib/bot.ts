@@ -380,6 +380,20 @@ async function scoreRun(db: D1Database, userId: string, broker: string, since: n
   return scoreFills(fills, marks);
 }
 
+/** The newest 100 decisions, or only the trades. Two statements so each matches its index. */
+export async function recentDecisions(db: D1Database, userId: string, tradesOnly: boolean) {
+  const rows = await db
+    .prepare(
+      `SELECT decided_at, session, symbol, action, reason, bid, ask, broker
+       FROM trade_decisions
+       WHERE user_id = ? ${tradesOnly ? "AND action IN ('buy', 'sell')" : ""}
+       ORDER BY id DESC LIMIT 100`,
+    )
+    .bind(userId)
+    .all();
+  return rows.results;
+}
+
 export async function getScorecard(db: D1Database, config: BotConfig) {
   if (!config.run_broker || config.run_started_at == null) return null;
   const args = [config.user_id, config.run_broker, config.run_started_at] as const;

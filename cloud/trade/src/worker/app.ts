@@ -8,6 +8,7 @@ import {
   getConfig,
   getScorecard,
   parseSettings,
+  recentDecisions,
   saveSettings,
   startBot,
   stopBot,
@@ -435,20 +436,13 @@ export function createApp() {
     const config = await getConfig(c.env.DB, user.id);
     const [scorecard, decisions] = await Promise.all([
       getScorecard(c.env.DB, config),
-      c.env.DB.prepare(
-        `SELECT decided_at, session, symbol, action, reason, bid, ask, broker
-         FROM trade_decisions
-         WHERE user_id = ? AND (? = 0 OR action IN ('buy', 'sell'))
-         ORDER BY id DESC LIMIT 100`,
-      )
-        .bind(user.id, c.req.query("trades") === "1" ? 1 : 0)
-        .all(),
+      recentDecisions(c.env.DB, user.id, c.req.query("trades") === "1"),
     ]);
     return c.json({
       config,
       broker: brokerName(c.env),
       scorecard,
-      decisions: decisions.results,
+      decisions,
     });
   });
 
