@@ -21,7 +21,7 @@ export function DashboardPage() {
           </div>
         </div>
         <p className="muted" style={{ marginTop: "1rem", marginBottom: 0 }}>
-          Use the sidebar for the bot, orders, and positions.
+          Use the sidebar for the bot, orders, positions, and profile.
         </p>
       </div>
     </div>

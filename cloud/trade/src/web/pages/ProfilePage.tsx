@@ -41,6 +41,9 @@ export function ProfilePage() {
     <div>
       <h2 className="page-title">Profile</h2>
       <p className="page-lead">Risk settings for paper trading.</p>
+      <p className="notice">
+        The bot does not use these settings. Its stocks and limits are on the Bot page.
+      </p>
       <form className="panel" onSubmit={(e) => void onSubmit(e)}>
         <label htmlFor="risk">Risk tolerance</label>
         <select

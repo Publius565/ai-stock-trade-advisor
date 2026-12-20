@@ -30,6 +30,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           <NavLink to="/bot">Bot</NavLink>
           <NavLink to="/trade">Trade</NavLink>
           <NavLink to="/positions">Positions</NavLink>
+          <NavLink to="/profile">Profile</NavLink>
         </nav>
         <div style={{ marginTop: "2rem" }}>
           <p className="muted" style={{ fontSize: "0.85rem" }}>
@@ -57,8 +58,8 @@ export function App() {
               <Routes>
                 <Route path="/" element={<DashboardPage />} />
                 <Route path="/bot" element={<BotPage />} />
-                {/* Left out of the menu: the bot uses none of these three. */}
                 <Route path="/profile" element={<ProfilePage />} />
+                {/* Left out of the menu: the bot uses neither of these. */}
                 <Route path="/watchlist" element={<WatchlistPage />} />
                 <Route path="/scanner" element={<ScannerPage />} />
                 <Route path="/trade" element={<TradePage />} />
