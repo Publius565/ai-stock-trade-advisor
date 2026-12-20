@@ -12,6 +12,7 @@ permissions:
 
 # Same rules as ci.yml: GitHub-hosted runners only, never `pull_request_target`.
 jobs:
+  # Uploads results only. Findings fail the separate "CodeQL" check, so the branch rules must require that too.
   code-scan:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -46,3 +47,5 @@ jobs:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: moderate
+          # By default the build and deploy tools would be left out.
+          fail-on-scopes: runtime, development, unknown

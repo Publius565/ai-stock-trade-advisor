@@ -1,6 +1,6 @@
 # Security policy
 
-Agent Green is a paper-trading project. It must never hold live brokerage keys or place real-money orders.
+Agent Green is a paper-trading project. It holds no live brokerage keys and places no real-money orders while the real-money gate in the [security standard](docs/SECURITY_STANDARD.md) is closed.
 
 ## Reporting a problem
 

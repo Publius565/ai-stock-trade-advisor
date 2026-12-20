@@ -30,7 +30,7 @@ Following these is not a certification, and nobody outside the project has audit
 ## How every change is made
 
 1. Branch, then pull request. Nothing goes straight to `master`.
-2. All checks pass: types, tests, build, known vulnerabilities, package signatures, new-package review, code scan and secret scan. A failing check blocks the merge. Never switch one off to get a change through.
+2. All checks pass: types, tests, build, known vulnerabilities, package sources and signatures, new-package review, code scan and secret scan. A failing check must block the merge, through the branch rules for `master`. Never switch one off to get a change through.
 3. The pull request answers the security questions in its template.
 4. Blake merges and deploys.
 
@@ -59,11 +59,11 @@ The numbers are ASVS 5.0 chapters.
 |---|---|
 | Sign-in (V6) | A second factor in front of the app. Attempts limited. The same answer for a wrong password and an unknown email. No demo accounts when hosted |
 | Sessions (V7) | Random tokens, stored hashed, with idle and absolute limits. Signing out really ends the session |
-| Permissions (V8) | Checked on the server for every route and every record. A test goes through the app's own route list |
+| Permissions (V8) | Checked on the server for every route and every record. A test checks that every route asks for a login. Permission and owner checks need their own tests |
 | Input (V1, V2) | Type, range and size checked on the server. SQL always uses bound values |
 | Browser (V3) | Strict content policy, HTTPS only, locked-down cookies. Changes are accepted only from the app's own pages |
 | Secrets (V13) | Blake enters them. They live only in Cloudflare secrets and the ignored `.dev.vars`. Never in code, logs, errors or chat |
-| Outside services (V13) | A fixed list: Alpaca's paper and data addresses, Alpha Vantage, the Claude API and Cloudflare Email. No address ever comes from user input |
+| Outside services (V13) | A fixed list. The server uses Alpaca's paper and data addresses, Alpha Vantage, the Claude API and Cloudflare Email. Pages load Google Fonts. No address ever comes from user input |
 | Data (V14) | Private answers are never cached. Claude gets no names, email addresses, account numbers or keys |
 | Packages (V15) | Exact versions in the lockfile, from the npm registry only. Actions pinned to a checked commit |
 | Logs and errors (V16) | Sign-ins, refusals, setting changes and orders are logged, without secrets. Strangers see no error details |
@@ -77,7 +77,7 @@ The numbers are ASVS 5.0 chapters.
 ### Trading
 
 - **Limits sit apart from the strategy.** Order size, open positions and orders per day are enforced by code that the strategy cannot change.
-- **Anyone signed in as the owner can stop the bot in one step.** Stopping blocks new orders and cancels open ones.
+- **The owner can stop the bot in one step.** Stopping it blocks its new orders and cancels its open ones.
 - **Exits are never blocked** by a limit on buying.
 - **Every order is sent once.** A timeout is followed up, not repeated blindly.
 - **The broker's records win.** Stored orders and positions are compared with them, and a mismatch is reported.
@@ -85,35 +85,39 @@ The numbers are ASVS 5.0 chapters.
 
 ## The real-money gate
 
-**Status: closed.** The app trades on paper only, and refuses to start otherwise.
+**Status: closed.** The app trades on paper only. It refuses to start if its broker address is anything else.
 
-Only Blake can open the gate, in a pull request that does nothing else. No agent may add live keys, a live address or a live mode before then. Every item must be true first:
+Only Blake can open the gate, in two stages. Each stage is its own pull request that changes the paper-only rules and nothing else. Until stage 1 is approved, no agent may add live keys, a live address or a live mode.
 
-**Security**
+### Stage 1: before any live code is merged
+
 - [ ] No open gap at ASVS level 2, and none at level 3 for sign-in, sessions, permissions, secrets and orders.
 - [ ] No open critical, high or medium finding.
-- [ ] Someone qualified, who did not build it, has tested the app.
-- [ ] A second factor protects the app and the GitHub, Cloudflare, Alpaca, Claude and email accounts behind it.
-- [ ] Starting live trading or raising a limit asks for the second factor again.
+- [ ] The strategy has finished a full paper run and met the pass mark set before it started.
 - [ ] Blake has decided whether the repository should stay public.
+- [ ] **Limits cover every order.** Each limit applies to manual and bot orders alike, in the one function all orders pass through. Stop blocks and cancels both.
+- [ ] **Hard caps** on the value of one order, total exposure, orders per minute and per day, and loss per day. Reaching one stops new buying and never blocks an exit.
+- [ ] Orders too far from the current price, duplicates and unlisted symbols are refused.
+- [ ] **No borrowing or short selling.** The app checks that the account is set that way before it trades, and refuses to sell more than it holds.
+- [ ] Stored positions are compared with Alpaca's at every check. A mismatch stops new buying and alerts Blake.
+- [ ] **The app checks the second factor itself.** It verifies Cloudflare Access's signed token (signature, audience and expiry) on every hostname, and refuses requests without one.
+- [ ] **A monitor outside this Worker** alerts Blake when checks stop.
+- [ ] Failure drills passed on paper: Alpaca down, stale prices, a crash part-way through an order, a stolen session, and Stop with orders open.
 
-**Separation**
+Live code is then merged switched off, with no keys.
+
+### Stage 2: before the first live order
+
 - [ ] Live has its own deployment, database and keys. The paper copy never holds a live key.
 - [ ] Going live takes two separate settings. If either is missing or wrong, nothing trades.
 - [ ] No agent or workflow can read live keys or deploy the live copy.
-
-**Trading limits**
-- [ ] Hard caps on the value of one order, total exposure, orders per minute and per day, and loss per day. Reaching one stops new buying.
-- [ ] Orders too far from the current price, duplicates and unlisted symbols are refused.
-- [ ] Stored positions are compared with Alpaca's at every check. A mismatch stops new buying and alerts Blake.
-- [ ] The stop button has been tested with open orders. Blake has also practised stopping from Alpaca's own site, with the app switched off.
-- [ ] Alerts arrive for every live order, limit reached, new sign-in and failed check.
-
-**Evidence**
-- [ ] The strategy has finished a full paper run and met the pass mark set before it started.
-- [ ] Failure drills passed on paper: Alpaca down, stale prices, a crash part-way through an order, a stolen session.
+- [ ] Starting live trading or raising a limit asks for the second factor again.
+- [ ] A second factor also protects the GitHub, Cloudflare, Alpaca, Claude and email accounts behind the app.
+- [ ] Someone qualified, who did not build it, has tested the app with the live code in it, and what they found is fixed.
+- [ ] Test alerts arrived for an order, a limit reached, a new sign-in and a failed check.
+- [ ] Blake has practised stopping from Alpaca's own site, with the app switched off.
 - [ ] Blake has checked the tax and account rules with a qualified professional.
-- [ ] The first live run uses the smallest practical size, with money Blake can afford to lose.
+- [ ] Blake has written down the dollar amount for the first run and the loss that ends it. It is money Blake can afford to lose.
 
 ## When something goes wrong
 
