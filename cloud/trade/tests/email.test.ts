@@ -40,14 +40,14 @@ describe("review email", () => {
   it("counts the day a run starts on, when it starts before the close", () => {
     const span = (start: string, trade_date: string) => reviewMail(row({}, {}, { period_start: at(start), trade_date })).bigNote;
     // Started Monday at 10 AM ET, and Monday's review failed: Tuesday's covers both days.
-    expect(span("2026-12-21T15:00:00Z", "2026-12-22")).toBe("since Dec 21, after costs");
-    expect(span("2026-12-21T15:00:00Z", "2026-12-21")).toBe("today, after costs"); // Monday's own review
-    expect(span("2026-12-21T20:59:00Z", "2026-12-22")).toBe("since Dec 21, after costs"); // a minute before the close
-    expect(span("2026-12-21T21:00:00Z", "2026-12-22")).toBe("today, after costs"); // at the close
-    expect(span("2026-12-22T01:00:00Z", "2026-12-22")).toBe("today, after costs"); // Monday 8 PM, already Tuesday's session
-    expect(span("2026-12-19T15:00:00Z", "2026-12-21")).toBe("today, after costs"); // started on a Saturday
-    expect(span("2026-07-06T19:59:00Z", "2026-07-07")).toBe("since Jul 6, after costs"); // summer time
-    expect(span("2026-07-06T20:00:00Z", "2026-07-07")).toBe("today, after costs");
+    expect(span("2026-12-21T15:00:00Z", "2026-12-22")).toBe("since Dec 21");
+    expect(span("2026-12-21T15:00:00Z", "2026-12-21")).toBe("today"); // Monday's own review
+    expect(span("2026-12-21T20:59:00Z", "2026-12-22")).toBe("since Dec 21"); // a minute before the close
+    expect(span("2026-12-21T21:00:00Z", "2026-12-22")).toBe("today"); // at the close
+    expect(span("2026-12-22T01:00:00Z", "2026-12-22")).toBe("today"); // Monday 8 PM, already Tuesday's session
+    expect(span("2026-12-19T15:00:00Z", "2026-12-21")).toBe("today"); // started on a Saturday
+    expect(span("2026-07-06T19:59:00Z", "2026-07-07")).toBe("since Jul 6"); // summer time
+    expect(span("2026-07-06T20:00:00Z", "2026-07-07")).toBe("today");
   });
 
   it("marks simulated results", () => {
