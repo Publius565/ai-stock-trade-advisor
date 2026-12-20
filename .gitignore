@@ -236,3 +236,5 @@ htmlcov/
 .coverage.*
 coverage.xml
 *.cover 
+# Local PM notes for agents (this repository is public)
+.claude/pm-profile.md
