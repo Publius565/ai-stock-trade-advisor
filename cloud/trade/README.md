@@ -39,8 +39,28 @@ With Alpaca keys the bot always uses the real time. On the simulated broker you 
 - `src/worker/lib/session.ts`: overnight, pre-market, regular, after-hours
 - `src/worker/lib/alpaca.ts`, `mock.ts`: real paper broker, simulated broker
 - `src/worker/lib/orders.ts`: stores, sends and follows up orders
+- `src/worker/lib/review.ts`: the daily review written by Claude
 - `migrations/`: database schema
 - `src/web/`: the UI
+
+## Daily review
+
+After the 4 PM ET close, Claude reads the day's log and writes a short summary for the Bot page. It is off until `ANTHROPIC_API_KEY` is set.
+
+- **It cannot trade.** Claude gets figures the app has worked out, has no tools, and its answer is only stored and shown.
+- **Its own schedule.** It runs apart from the bot's checks, so a slow or failed review does not hold up trading. Days without checks are skipped, and a failed day is covered by the next review.
+- **Spending limit: $10 a calendar month** (`MONTHLY_CAP_USD`). The most a call can cost is set aside before it is made. Prices are in `review.ts` next to the model name: change both together.
+- **What is sent:** orders, prices, counts, limits and results. No names, email addresses, account numbers or keys.
+
+To host it, set the key with `npx wrangler secret put ANTHROPIC_API_KEY`. For email as well, set up a sending domain with `npx wrangler email sending enable <domain>`, then set `REVIEW_EMAIL_FROM` the same way to an address on it. Reviews go to the owner's login address; on Cloudflare's free plan that must be a verified destination address.
+
+Trigger it locally with:
+
+```bash
+curl "http://127.0.0.1:8787/cdn-cgi/local/scheduled?cron=17,47+21,22+*+*+MON-FRI"
+```
+
+This calls Claude for real if your `.dev.vars` has a key. Local email is written to a file, not sent.
 
 ## Host it
 

@@ -10,6 +10,11 @@ export interface Env {
   ALPACA_DATA_PLAN?: string;
   LOGIN_LIMITER?: RateLimit;
   ALPHA_VANTAGE_API_KEY?: string;
+  /** Turns the daily review on. It is never used for trading. */
+  ANTHROPIC_API_KEY?: string;
+  REVIEW_EMAIL?: SendEmail;
+  /** Sender address on a domain set up in Cloudflare Email Service. Without it, no email. */
+  REVIEW_EMAIL_FROM?: string;
 }
 
 export type MembershipPermissions = {
