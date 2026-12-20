@@ -29,6 +29,10 @@ class Statement {
     const r = this.prepared.run(...(this.args as never[]));
     return { meta: { changes: Number(r.changes) } };
   }
+  /** As in D1, a batched statement reports both rows and changes. */
+  async inBatch() {
+    return /^\s*SELECT/i.test(this.sql) ? this.all() : this.run();
+  }
 }
 
 /** The small part of D1 the Worker uses, on an in-memory SQLite with our migrations. */
@@ -41,7 +45,7 @@ export function testDb(): D1Database {
     prepare: (sql: string) => new Statement(db, sql),
     batch: async (statements: Statement[]) => {
       const out = [];
-      for (const s of statements) out.push(await s.run());
+      for (const s of statements) out.push(await s.inBatch());
       return out;
     },
   } as unknown as D1Database;

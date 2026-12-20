@@ -249,6 +249,36 @@ describe("Alpaca", () => {
   });
 });
 
+describe("broker trouble", () => {
+  const row = { userId: USER, side: "buy" as const, orderType: "limit" as const, quantity: 1, limitPrice: 1, session: "overnight" as const, source: "bot" as const, now: 1000 };
+  const result = (broker_order_id: string, status: "submitted" | "filled") => ({
+    broker: "alpaca", broker_order_id, status, filled_quantity: status === "filled" ? 1 : 0, filled_price: status === "filled" ? 1 : null,
+  });
+
+  it("follows up the other orders when one lookup fails, and reports it", async () => {
+    const db = testDb();
+    const fake = {
+      name: "alpaca",
+      placeOrder: async (o: { symbol: string }) => result(o.symbol, "submitted"),
+      getOrder: async (o: { symbol: string }) => {
+        if (o.symbol === "BAD") throw new Error("Alpaca 500");
+        return result(o.symbol, "filled");
+      },
+    } as unknown as Parameters<typeof syncOrders>[1];
+    await submitOrder(db, fake, { ...row, symbol: "BAD" });
+    await submitOrder(db, fake, { ...row, symbol: "SPY", now: 1001 });
+    expect(await syncOrders(db, fake, USER, 1300)).toEqual(["BAD: Alpaca 500"]);
+    const rows = await db.prepare("SELECT symbol, status FROM trade_orders ORDER BY created_at").all();
+    expect(rows.results).toEqual([{ symbol: "BAD", status: "submitted" }, { symbol: "SPY", status: "filled" }]);
+  });
+
+  it("treats an order that is done for the day as closed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ id: "a1", status: "done_for_day", filled_qty: "1", filled_avg_price: "5" }))));
+    const order = await new AlpacaBroker("k", "s").getOrder({ broker_order_id: "a1", client_order_id: null, symbol: "SPY", side: "buy", quantity: 2, limit_price: 5 });
+    expect(order).toMatchObject({ status: "cancelled", filled_quantity: 1 });
+  });
+});
+
 describe("the loop, on the simulated broker", () => {
   const start = new Date("2026-12-21T01:00:00Z"); // Sunday 8 PM ET
   const count = async (env: Env, sql: string) => (await env.DB.prepare(sql).first<{ n: number }>())!.n;
@@ -346,6 +376,81 @@ describe("the loop, on the simulated broker", () => {
     await runFor(env, start, 24);
     expect(await count(env, "SELECT COUNT(*) AS n FROM trade_orders")).toBeLessThanOrEqual(16);
     expect(await count(env, "SELECT COUNT(*) AS n FROM trade_decisions WHERE reason LIKE 'sell: daily order limit%'")).toBe(0);
+  });
+
+  /** Gives the bot open lots, as if it had bought them an hour ago. */
+  const giveLots = async (symbols: string[], quantity = 2) => {
+    const at = start.getTime() / 1000;
+    for (const symbol of symbols) {
+      await env.DB.prepare(
+        `INSERT INTO trade_orders (id, user_id, symbol, side, order_type, quantity, limit_price, status, broker,
+           source, session, bid, ask, filled_quantity, filled_price, filled_at, created_at, updated_at)
+         VALUES (?, ?, ?, 'buy', 'limit', ?, 1, 'filled', 'mock', 'bot', 'overnight', 1, 1, ?, 1, ?, ?, ?)`,
+      ).bind(`lot_${symbol}`, USER, symbol, quantity, quantity, at, at, at).run();
+    }
+  };
+  const addOrders = async (n: number, status: string) => {
+    for (let i = 0; i < n; i++) {
+      await env.DB.prepare(
+        `INSERT INTO trade_orders (id, user_id, symbol, side, order_type, quantity, limit_price, status, broker,
+           source, session, filled_quantity, created_at, updated_at)
+         VALUES (?, ?, 'QQQ', 'buy', 'limit', 1, 1, ?, 'mock', 'bot', 'overnight', ?, ?, ?)`,
+      ).bind(`${status}_${i}`, USER, status, status === "filled" ? 1 : 0, start.getTime() / 1000, start.getTime() / 1000).run();
+    }
+  };
+  const later = new Date(start.getTime() + 3600_000);
+
+  it("still sells when the daily order limit is used up", async () => {
+    await giveLots(["AAPL"]);
+    await addOrders(80, "filled");
+    expect((await runTick(env, USER, later)).error).toBeUndefined();
+    expect(await count(env, "SELECT COUNT(*) AS n FROM trade_orders WHERE side = 'sell' AND symbol = 'AAPL' AND status = 'filled'")).toBe(1);
+  });
+
+  it("does not count rejected or unfilled orders toward the daily limit", async () => {
+    await addOrders(60, "rejected");
+    await addOrders(60, "cancelled");
+    await runFor(env, start, 24);
+    expect(await count(env, "SELECT COUNT(DISTINCT session) AS n FROM trade_orders WHERE side = 'buy' AND status = 'filled'")).toBe(4);
+  });
+
+  it("does not try to sell shares the account no longer holds", async () => {
+    await giveLots(["AAPL", "MSFT"]);
+    const sellByHand = async (symbol: string, quantity: number) =>
+      submitOrder(env.DB, await createBroker(env, USER, start), {
+        userId: USER, symbol, side: "sell", orderType: "market", quantity, limitPrice: null, session: "regular", source: "manual", now: start.getTime() / 1000 + 1,
+      });
+    expect((await sellByHand("AAPL", 2)).status).toBe("filled");
+    expect((await sellByHand("MSFT", 1)).status).toBe("filled");
+    await runTick(env, USER, later);
+    const sells = await env.DB.prepare("SELECT symbol, quantity, status FROM trade_orders WHERE source = 'bot' AND side = 'sell'").all();
+    expect(sells.results).toEqual([{ symbol: "MSFT", quantity: 1, status: "filled" }]);
+    expect(await count(env, "SELECT COUNT(*) AS n FROM trade_decisions WHERE symbol = 'AAPL' AND reason LIKE 'sell: the account no longer holds%'")).toBe(1);
+  });
+
+  it("stays inside 50 database queries when every position closes at once", async () => {
+    const symbols = ["QQQ", "IWM", "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AMD", "NFLX", "INTC"];
+    await env.DB.prepare("UPDATE trade_bot_config SET symbols_json = ?, max_open_positions = 12").bind(JSON.stringify(symbols)).run();
+    await giveLots(symbols);
+    let queries = 0;
+    const db = env.DB;
+    const counted = (st: D1PreparedStatement): D1PreparedStatement => ({
+      bind: (...a: unknown[]) => counted(st.bind(...a)),
+      first: () => { queries++; return st.first(); },
+      all: () => { queries++; return st.all(); },
+      run: () => { queries++; return st.run(); },
+      inBatch: () => (st as unknown as { inBatch(): unknown }).inBatch(),
+    }) as unknown as D1PreparedStatement;
+    const spied = {
+      ...env,
+      DB: { prepare: (sql: string) => counted(db.prepare(sql)), batch: (list: D1PreparedStatement[]) => { queries++; return db.batch(list); } } as unknown as D1Database,
+    };
+    for (let i = 0; i < 3; i++) {
+      queries = 0;
+      expect((await runTick(spied, USER, new Date(later.getTime() + i * 300_000))).error).toBeUndefined();
+      expect(queries).toBeLessThanOrEqual(50);
+    }
+    expect(await count(env, "SELECT COUNT(*) AS n FROM trade_positions")).toBe(0);
   });
 
   it("sends nothing after the kill switch", async () => {

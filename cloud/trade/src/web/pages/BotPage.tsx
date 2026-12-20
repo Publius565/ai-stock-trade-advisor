@@ -1,7 +1,8 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { api, type BotStatus } from "../api";
 
-const REFRESH_MS = 30_000;
+// The bot only checks every 5 minutes, and each refresh reads the whole run's trades.
+const REFRESH_MS = 120_000;
 
 const SESSION_LABEL: Record<string, string> = {
   overnight: "Overnight",
@@ -239,7 +240,7 @@ function Settings({ status, disabled, onSave }: {
           {field("pass_mark_pct", "Pass mark for the run (% net, optional)")}
         </div>
         <p className="muted small">
-          Each session may open an eighth of the daily orders, so every session gets a fair share and half are kept for selling.
+          Each session may open an eighth of the daily orders, so every session gets a fair share and half are kept for selling. The daily limit never blocks a sale.
         </p>
         <button type="submit">Save limits</button>
       </fieldset>

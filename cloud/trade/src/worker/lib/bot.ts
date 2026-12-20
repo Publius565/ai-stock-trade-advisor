@@ -18,6 +18,8 @@ export const DEFAULT_SYMBOLS = [
 const ENTRIES_PER_SESSION = 1 / 8;
 /** Keeps one tick inside the free Workers plan's 50 outgoing requests. */
 export const MAX_SYMBOLS = 12;
+/** Keeps one tick inside D1's free limit of 50 queries. The rest go out on the next tick. */
+const MAX_ORDERS_PER_TICK = 8;
 const LOCK_SECONDS = 240;
 const STALE_ORDER_SECONDS = 8 * 60;
 
@@ -133,8 +135,10 @@ async function tick(env: Env, userId: string, now: Date, nowSec: number): Promis
     );
   }
 
-  await syncOrders(db, broker, userId, nowSec, STALE_ORDER_SECONDS);
-  await syncPositions(db, broker, userId, nowSec);
+  const problems = await syncOrders(db, broker, userId, nowSec, STALE_ORDER_SECONDS);
+  const error = problems.length ? `Could not follow up some orders: ${problems.join("; ")}` : undefined;
+  const positions = await syncPositions(db, broker, userId, nowSec);
+  const inAccount = new Map(positions.map((p) => [p.symbol, p.quantity]));
   const info = await currentSession(broker, now);
   if (!config.enabled || info.session === "closed") {
     return {
@@ -142,6 +146,7 @@ async function tick(env: Env, userId: string, now: Date, nowSec: number): Promis
       decisions: 0,
       orders: 0,
       note: config.enabled ? "market closed" : "stopped",
+      error,
     };
   }
 
@@ -206,11 +211,18 @@ async function tick(env: Env, userId: string, now: Date, nowSec: number): Promis
     if ((signal.action === "buy" || signal.action === "sell") && quote) {
       const side = signal.action;
       const remaining = config.max_orders_per_day - used.total - sent;
-      const size = side === "sell" ? quantity : Math.floor(config.max_position_usd / quote.ask);
+      // Never sell more than the account holds: shares may have been sold by hand.
+      const size =
+        side === "sell"
+          ? Math.min(quantity, Math.floor(inAccount.get(symbol) ?? 0))
+          : Math.floor(config.max_position_usd / quote.ask);
       if (waiting.has(symbol)) skip("an order is already open");
-      else if (remaining <= 0) skip("daily order limit reached");
+      else if (side === "sell" && size < 1) skip("the account no longer holds these shares");
+      else if (sent >= MAX_ORDERS_PER_TICK) skip("enough orders for one check, will try at the next");
+      // The daily limit never blocks an exit: that could trap a losing position.
+      else if (side === "buy" && remaining <= 0) skip("daily order limit reached");
       else if (side === "buy" && entered >= sessionEntries) skip("this session's share of the daily orders is used");
-      // Keep one order in hand for every open position, so exits stay possible.
+      // Keep one order in hand for every open position, so exits fit in the limit too.
       else if (side === "buy" && remaining <= taken.size + 1) skip("remaining daily orders are kept for exits");
       else if (side === "buy" && taken.size >= config.max_open_positions) skip("position limit reached");
       else if (size < 1) skip("one share costs more than the position limit");
@@ -281,7 +293,7 @@ async function tick(env: Env, userId: string, now: Date, nowSec: number): Promis
     )
     .run();
 
-  return { session: info.session, decisions: log.length, orders: sent };
+  return { session: info.session, decisions: log.length, orders: sent, error };
 }
 
 async function stillEnabled(db: D1Database, userId: string): Promise<boolean> {
@@ -301,7 +313,10 @@ async function assetProblem(broker: Broker, symbol: string, info: SessionInfo): 
   return null;
 }
 
-/** Orders for this trading day, counted from 8 PM ET the evening before. */
+/**
+ * Orders for this trading day, counted from 8 PM ET the evening before. Ones that were
+ * rejected, or cancelled without buying or selling anything, do not count.
+ */
 async function ordersToday(
   db: D1Database,
   userId: string,
@@ -316,7 +331,8 @@ async function ordersToday(
       `SELECT COUNT(*) AS total,
               COUNT(CASE WHEN side = 'buy' AND session = ? THEN 1 END) AS sessionBuys
        FROM trade_orders
-       WHERE user_id = ? AND broker = ? AND source = 'bot' AND created_at >= ?`,
+       WHERE user_id = ? AND broker = ? AND source = 'bot' AND created_at >= ?
+         AND (filled_quantity > 0 OR status IN ('pending', 'submitted'))`,
     )
     .bind(session, userId, broker, nowSec - (minutesIn + 1) * 60)
     .first<{ total: number; sessionBuys: number }>();
@@ -363,20 +379,23 @@ async function loadAverages(
  */
 async function scoreRun(db: D1Database, userId: string, broker: string, since: number, fills: FillRow[]) {
   const held = [...new Set(scoreFills(fills, {}).openLots.map((l) => l.symbol))];
-  const marks: Record<string, number> = {};
-  await Promise.all(
-    held.map(async (symbol) => {
-      const row = await db
+  if (!held.length) return scoreFills(fills, {});
+  const rows = await db.batch<{ mid: number }>(
+    held.map((symbol) =>
+      db
         .prepare(
           `SELECT mid FROM trade_decisions
            WHERE user_id = ? AND broker = ? AND decided_at >= ? AND symbol = ? AND mid IS NOT NULL
            ORDER BY decided_at DESC LIMIT 1`,
         )
-        .bind(userId, broker, since, symbol)
-        .first<{ mid: number }>();
-      if (row) marks[symbol] = row.mid;
-    }),
+        .bind(userId, broker, since, symbol),
+    ),
   );
+  const marks: Record<string, number> = {};
+  held.forEach((symbol, i) => {
+    const mid = rows[i]?.results[0]?.mid;
+    if (mid != null) marks[symbol] = mid;
+  });
   return scoreFills(fills, marks);
 }
 
@@ -494,7 +513,10 @@ export async function stopBot(env: Env, userId: string, now: Date): Promise<void
     .bind(nowSec, userId)
     .run();
   const broker = await createBroker(env, userId, now);
-  await syncOrders(env.DB, broker, userId, nowSec, 0);
+  const problems = await syncOrders(env.DB, broker, userId, nowSec, 0);
+  if (problems.length) {
+    throw new Error(`The bot is stopped, but some open orders could not be cancelled: ${problems.join("; ")}`);
+  }
 }
 
 export function parseSettings(body: Record<string, unknown>): Pick<

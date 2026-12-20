@@ -243,6 +243,7 @@ function mapStatus(status: string): PlaceOrderResult["status"] {
       return "filled";
     case "canceled":
     case "expired":
+    case "done_for_day": // we only send day orders, so it will not fill any more
     case "replaced":
       return "cancelled";
     case "rejected":

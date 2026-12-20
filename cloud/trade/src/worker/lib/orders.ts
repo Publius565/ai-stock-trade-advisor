@@ -1,5 +1,5 @@
 import type { OrderSide, OrderType } from "../types";
-import type { Broker, PlaceOrderResult, Quote } from "./broker";
+import type { Broker, BrokerPosition, PlaceOrderResult, Quote } from "./broker";
 import { newId } from "./crypto";
 import type { Session } from "./session";
 
@@ -92,7 +92,7 @@ export async function submitOrder(
       extended_hours: o.session !== "regular",
       client_order_id: id,
     });
-    await saveResult(db, id, result, o.now);
+    await saveResult(db, id, result, o.now).run();
     return { id, ...result };
   } catch (e) {
     const message = `No answer from broker, will check again: ${e instanceof Error ? e.message : String(e)}`;
@@ -111,13 +111,13 @@ export async function submitOrder(
   }
 }
 
-async function saveResult(
+function saveResult(
   db: D1Database,
   id: string,
   r: PlaceOrderResult,
   now: number,
-): Promise<void> {
-  await db
+): D1PreparedStatement {
+  return db
     .prepare(
       `UPDATE trade_orders
        SET status = ?, broker_order_id = ?, filled_price = ?, message = ?,
@@ -135,8 +135,7 @@ async function saveResult(
       r.filled_quantity,
       now,
       id,
-    )
-    .run();
+    );
 }
 
 type OpenOrderRow = {
@@ -153,7 +152,9 @@ type OpenOrderRow = {
 
 /**
  * Refreshes every open order from the broker, and cancels bot orders that have sat
- * unfilled for longer than botMaxAge seconds.
+ * unfilled for longer than botMaxAge seconds. One failing order does not hold up the
+ * rest: it stays open, which blocks a second order for its symbol, and is returned
+ * as a problem for the caller to show.
  */
 export async function syncOrders(
   db: D1Database,
@@ -161,7 +162,7 @@ export async function syncOrders(
   userId: string,
   now: number,
   botMaxAge = Infinity,
-): Promise<void> {
+): Promise<string[]> {
   const open = await db
     .prepare(
       `SELECT id, symbol, side, quantity, limit_price, broker_order_id,
@@ -173,41 +174,50 @@ export async function syncOrders(
     .bind(userId, broker.name)
     .all<OpenOrderRow>();
 
+  const problems: string[] = [];
+  const updates: D1PreparedStatement[] = [];
   for (const row of open.results) {
     const age = now - row.created_at;
-    const latest = await broker.getOrder(row);
-    if (!latest) {
-      if (age < LOST_ORDER_SECONDS) continue;
-      await db
-        .prepare(
-          `UPDATE trade_orders SET status = 'rejected', message = ?, updated_at = ?
-           WHERE id = ?`,
-        )
-        .bind("Broker has no record of this order", now, row.id)
-        .run();
-      continue;
+    try {
+      const latest = await broker.getOrder(row);
+      if (!latest) {
+        if (age < LOST_ORDER_SECONDS) continue;
+        updates.push(
+          db
+            .prepare(
+              `UPDATE trade_orders SET status = 'rejected', message = ?, updated_at = ?
+               WHERE id = ?`,
+            )
+            .bind("Broker has no record of this order", now, row.id),
+        );
+        continue;
+      }
+      if (
+        latest.status === "submitted" &&
+        row.source === "bot" &&
+        age >= botMaxAge
+      ) {
+        await broker.cancelOrder(latest.broker_order_id);
+        // Alpaca confirms cancels asynchronously; the next sync reads the outcome.
+        // The simulated broker has no order book, so it is final immediately.
+        if (broker.name === "mock") latest.status = "cancelled";
+      }
+      updates.push(saveResult(db, row.id, latest, now));
+    } catch (e) {
+      problems.push(`${row.symbol}: ${e instanceof Error ? e.message : String(e)}`);
     }
-    if (
-      latest.status === "submitted" &&
-      row.source === "bot" &&
-      age >= botMaxAge
-    ) {
-      await broker.cancelOrder(latest.broker_order_id);
-      // Alpaca confirms cancels asynchronously; the next sync reads the outcome.
-      // The simulated broker has no order book, so it is final immediately.
-      if (broker.name === "mock") latest.status = "cancelled";
-    }
-    await saveResult(db, row.id, latest, now);
   }
+  if (updates.length) await db.batch(updates);
+  return problems;
 }
 
-/** Replaces stored positions with what the broker reports. */
+/** Replaces stored positions with what the broker reports, and returns them. */
 export async function syncPositions(
   db: D1Database,
   broker: Broker,
   userId: string,
   now: number,
-): Promise<void> {
+): Promise<BrokerPosition[]> {
   const positions = await broker.getPositions();
   await db.batch([
     db.prepare(`DELETE FROM trade_positions WHERE user_id = ?`).bind(userId),
@@ -229,4 +239,5 @@ export async function syncPositions(
         ),
     ),
   ]);
+  return positions;
 }

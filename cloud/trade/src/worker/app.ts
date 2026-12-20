@@ -335,7 +335,8 @@ export function createApp() {
     const broker = await createBroker(c.env, user.id);
     let warning: string | undefined;
     try {
-      await syncOrders(c.env.DB, broker, user.id, unixNow());
+      const problems = await syncOrders(c.env.DB, broker, user.id, unixNow());
+      if (problems.length) warning = `Some orders could not be refreshed: ${problems.join("; ")}`;
     } catch (e) {
       warning = `Showing stored orders: ${e instanceof Error ? e.message : "broker unavailable"}`;
     }
@@ -459,7 +460,7 @@ export function createApp() {
   });
 
   app.post("/api/bot/start", async (c) => {
-    const body = await c.req.json<{ new_run?: boolean }>();
+    const body = await c.req.json<{ new_run?: boolean }>().catch(() => ({ new_run: false }));
     const result = await startBot(c.env, c.get("user").id, new Date(), body.new_run === true);
     return result.ok ? c.json(result) : c.json({ error: result.error }, 409);
   });

@@ -25,6 +25,10 @@ Orders are limit orders priced to fill at once: at the ask to buy, at the bid to
 
 The trading day starts at 8 PM ET. Each session may open at most an eighth of the daily orders. That stops overnight from using them all up, and keeps half for selling.
 
+Orders that were rejected, or cancelled without filling, do not count toward the daily limit, and the limit never blocks a sale. At most 8 orders go out per check; any others wait for the next one.
+
+Do not trade the bot's symbols by hand in the same account. The bot never sells more than the account holds, but its scorecard would be wrong.
+
 **Stop trading now** blocks new orders and cancels open ones. It does not sell what the bot already holds.
 
 ## How it is scored
