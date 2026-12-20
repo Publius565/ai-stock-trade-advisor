@@ -70,6 +70,7 @@ Optional. Reviews and failure alerts go to the owner's login address. While the 
 1. Set up a sending domain: `npx wrangler email sending enable <subdomain>`. **Use a subdomain kept for this.** If the name has no DMARC record, Cloudflare adds one that rejects unauthenticated mail, which can block normal email sent from the same name.
 2. Set `REVIEW_EMAIL_FROM` with `npx wrangler secret put` to an address on it.
 3. On Cloudflare's free plan, the login address must be a verified destination address.
+4. Optional: set `APP_URL` the same way to the hosted address, such as `https://<name>.<domain>`, for a button to the Bot page.
 
 Local email is written to a file, not sent.
 

@@ -15,6 +15,8 @@ export interface Env {
   REVIEW_EMAIL?: SendEmail;
   /** Sender address on a domain set up in Cloudflare Email Service. Without it, no email. */
   REVIEW_EMAIL_FROM?: string;
+  /** The hosted app's https address, for the button in emails. */
+  APP_URL?: string;
 }
 
 export type MembershipPermissions = {

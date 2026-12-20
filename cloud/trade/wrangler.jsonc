@@ -38,4 +38,5 @@
   // Secrets (set via wrangler secret / .dev.vars): ALPACA_API_KEY, ALPACA_SECRET_KEY, ALPHA_VANTAGE_API_KEY
   // Optional: ALPACA_DATA_PLAN ("basic" or "plus")
   // Daily review: ANTHROPIC_API_KEY, and REVIEW_EMAIL_FROM to get it and failure alerts by email
+  // APP_URL adds a button to those emails: the hosted address, starting with https://
 }

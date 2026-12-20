@@ -1,6 +1,6 @@
 import type { Env } from "../types";
-import { emailOn, emailProblem, sendEmail } from "./email";
-import { clock, runReviews } from "./review";
+import { emailOn, emailProblem, sendEmail, type Mail } from "./email";
+import { runReviews } from "./review";
 
 /**
  * Runs apart from the bot's 5-minute checks, so it still works when those fail, are cut
@@ -81,6 +81,13 @@ export async function watchBots(env: Env, scheduledAt: Date): Promise<void> {
   }
 }
 
+function readable(unix: number): string {
+  const text = new Date(unix * 1000).toLocaleString("en-US", {
+    timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+  });
+  return `${text.replace(/\s/g, " ")} ET`;
+}
+
 type Problem = { title: string; detail: string };
 
 export function findProblem(
@@ -92,30 +99,42 @@ export function findProblem(
   if (now - lastSign >= SILENT_SECONDS) {
     return {
       title: "checks have stopped",
-      detail: `No check has finished since ${clock(lastSign)}. They should run every 5 minutes.`,
+      detail: `No check has finished since ${readable(lastSign)}. They should run every 5 minutes.`,
     };
   }
   if (bot.failing_since != null && now - bot.failing_since >= FAILING_SECONDS) {
     return {
       title: "checks are failing",
-      detail: `Checks have been failing since ${clock(bot.failing_since)}. The last error was:\n${bot.last_error ?? "unknown"}`,
+      detail: `Checks have been failing since ${readable(bot.failing_since)}. The last error was:\n${bot.last_error ?? "unknown"}`,
     };
   }
   return null;
 }
 
-const problemMail = ({ title, detail }: Problem) => ({
-  subject: `Agent Green problem: ${title}`,
-  text: [
-    detail,
-    "",
-    "While this lasts, the bot may not be able to sell what it holds. Open the Bot page to see its state, or Alpaca's paper dashboard to see its positions.",
-    "",
-    "You will get one more email when it recovers. Paper trading only: no real money is involved.",
-  ].join("\n"),
+export const problemMail = ({ title, detail }: Problem): Mail => ({
+  subject: `Problem: ${title} · Agent Green`,
+  tone: "bad",
+  when: "Needs a look",
+  big: `The bot's ${title}`,
+  intro: detail,
+  sections: [
+    {
+      title: "What to do",
+      points: [
+        "Open the Bot page to see its state, or Alpaca's paper dashboard to see its positions.",
+        "While this lasts, the bot may not be able to sell what it holds.",
+      ],
+      none: "",
+    },
+  ],
+  footer: ["You will get one more email when it recovers.", "Paper trading only: no real money is involved."],
 });
 
-const recoveredMail = (bot: Watched) => ({
-  subject: "Agent Green has recovered",
-  text: `Checks are working again. The last one ran at ${clock(bot.last_tick_at ?? bot.updated_at)}.`,
+export const recoveredMail = (bot: Pick<Watched, "last_tick_at" | "updated_at">): Mail => ({
+  subject: "Recovered: checks are working again · Agent Green",
+  tone: "good",
+  when: "Recovered",
+  big: "The bot is working again",
+  intro: `Its last check ran at ${readable(bot.last_tick_at ?? bot.updated_at)}.`,
+  footer: ["Paper trading only: no real money is involved."],
 });
