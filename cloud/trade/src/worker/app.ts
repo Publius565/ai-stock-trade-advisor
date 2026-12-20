@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { secureHeaders } from "hono/secure-headers";
 import type { Context } from "hono";
 import type { AuthUser, Env, TradeProfile } from "./types";
 import { AuthService, requirePermission } from "./lib/auth";
@@ -28,15 +29,34 @@ type AppEnv = { Bindings: Env; Variables: Variables };
 export function createApp() {
   const app = new Hono<AppEnv>();
 
+  // Pages and assets get their headers from src/web/public/_headers.
+  app.use(
+    "/api/*",
+    secureHeaders({
+      contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
+      strictTransportSecurity: "max-age=15552000",
+    }),
+    async (c, next) => {
+      await next();
+      c.header("Cache-Control", "no-store");
+    },
+  );
+
   // Nothing works, not even login, if the broker is pointed at real money.
   app.use("/api/*", async (c, next) => {
-    assertPaperOnly(c.env);
+    try {
+      assertPaperOnly(c.env);
+    } catch (e) {
+      console.error(JSON.stringify({ event: "startup_refused", message: (e as Error).message }));
+      return c.json({ error: (e as Error).message }, 500);
+    }
     return next();
   });
 
   app.onError((e, c) => {
     console.error(JSON.stringify({ event: "api_error", path: c.req.path, message: e.message }));
-    return c.json({ error: e.message }, 500);
+    // Details only for someone signed in; anyone else could be probing.
+    return c.json({ error: c.get("user") ? e.message : "Something went wrong" }, 500);
   });
 
   app.get("/api/health", (c) =>

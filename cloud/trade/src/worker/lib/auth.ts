@@ -1,6 +1,8 @@
 import type { AuthUser, Env, MembershipPermissions } from "../types";
 import { newId, randomToken, sha256Hex, verifyPassword } from "./crypto";
 
+const DUMMY_HASH = `186a0:${"00".repeat(16)}:${"00".repeat(32)}`;
+
 type UserRow = {
   id: string;
   email: string;
@@ -83,6 +85,8 @@ export class AuthService {
   > {
     const user = await this.users.findByEmail(email);
     if (!user) {
+      // Same work as a real check, so response time does not reveal which emails exist.
+      await verifyPassword(password, DUMMY_HASH);
       return { ok: false, status: 401, error: "Invalid email or password" };
     }
 

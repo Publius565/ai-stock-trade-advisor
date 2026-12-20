@@ -42,6 +42,36 @@ describe("paper-only guard", () => {
   });
 });
 
+describe("API security", () => {
+  it("sends security headers and is never cached", async () => {
+    const res = await createApp().request("/api/bot/status", {}, makeEnv());
+    expect(res.status).toBe(401);
+    expect(res.headers.get("Content-Security-Policy")).toContain("default-src 'none'");
+    expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+  });
+
+  it("hides error details from anyone not signed in", async () => {
+    const broken = { ...makeEnv(), DB: { prepare: () => { throw new Error("secret detail"); } } } as unknown as Env;
+    const res = await createApp().request("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "a@example.com", password: "x" }),
+    }, broken);
+    expect(res.status).toBe(500);
+    expect(await res.text()).not.toContain("secret detail");
+  });
+
+  it("asks for a login on every route except health and auth", async () => {
+    for (const path of ["profile", "watchlists", "orders", "positions", "quote/SPY", "broker/account", "bot/status"]) {
+      expect((await createApp().request(`/api/${path}`, {}, makeEnv())).status, path).toBe(401);
+    }
+    for (const path of ["orders", "bot/start", "bot/stop", "scanner/movers", "broker/connect"]) {
+      expect((await createApp().request(`/api/${path}`, { method: "POST" }, makeEnv())).status, path).toBe(401);
+    }
+  });
+});
+
 describe("sessions", () => {
   // Christmas week 2026: Thursday 24th closes early, Friday 25th is a holiday.
   const calendar = [day("2026-12-21"), day("2026-12-22"), day("2026-12-23"), day("2026-12-24", "13:00", "1700"), day("2026-12-28")];
