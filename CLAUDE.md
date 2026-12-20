@@ -15,7 +15,10 @@ Paper-trading project with two separate codebases:
 6. **The strategy is fixed during a run.** Changing the rule in `strategy.ts` means updating `docs/BOT_STRATEGY.md` and starting a new run.
 7. **Never pass off invented prices as real.** With Alpaca keys set, a failing quote is an error, not a reason to use simulated data.
 
-Security rules are in [SECURITY.md](SECURITY.md).
+8. **Security first.** Follow the [security standard](docs/SECURITY_STANDARD.md) for every change. It lists the high-risk areas, which need a note on what could go wrong, tests of the abuse, and a second review. Never weaken or skip a check to make something work: stop and ask.
+9. **The real-money gate is closed.** Only Blake opens it, as the standard describes. Until then add no live keys, live address or live mode, even switched off.
+
+How to report a problem is in [SECURITY.md](SECURITY.md).
 
 ## Checks before any commit
 
@@ -24,6 +27,7 @@ cd cloud/trade
 npm run check        # types and tests
 npm run build:web
 npm audit --audit-level=high
+npm audit signatures
 ```
 
 For a change to the loop, broker or orders, also run the app (`npm run preview`) and trigger the schedule as the README shows. The unit tests alone missed two design flaws that a full simulated day exposed.

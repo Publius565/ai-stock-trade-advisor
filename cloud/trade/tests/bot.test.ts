@@ -86,11 +86,13 @@ describe("API security", () => {
   });
 
   it("asks for a login on every route except health and auth", async () => {
-    for (const path of ["profile", "watchlists", "orders", "positions", "quote/SPY", "broker/account", "bot/status"]) {
-      expect((await createApp().request(`/api/${path}`, {}, makeEnv())).status, path).toBe(401);
-    }
-    for (const path of ["orders", "bot/start", "bot/stop", "scanner/movers", "broker/connect"]) {
-      expect((await createApp().request(`/api/${path}`, { method: "POST" }, makeEnv())).status, path).toBe(401);
+    const app = createApp();
+    // The app's own list, so a new route cannot be missed here.
+    const routes = app.routes.filter((r) => r.method !== "ALL" && !/^\/api\/(health$|auth\/)/.test(r.path));
+    expect(routes.length).toBeGreaterThan(15);
+    for (const { method, path } of routes) {
+      const res = await app.request(path.replace(/:\w+/g, "x"), { method }, makeEnv());
+      expect(res.status, `${method} ${path}`).toBe(401);
     }
   });
 });

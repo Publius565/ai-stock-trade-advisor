@@ -28,6 +28,7 @@ jobs:
           cache-dependency-path: cloud/trade/package-lock.json
       - run: npm ci
       - run: npm audit --audit-level=high
+      - run: npm audit signatures
       - run: npm run check
       - run: npm run build:web
 

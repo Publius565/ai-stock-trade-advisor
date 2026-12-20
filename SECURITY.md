@@ -8,7 +8,9 @@ Please do not open a public issue for a security problem. Use **Security → Rep
 
 ## Rules for this repository
 
-- **Paper trading only.** The app refuses to start unless the broker address is Alpaca's paper endpoint. Never weaken that check or add a live mode.
+How the app is built, reviewed and held to outside frameworks is in the [security standard](docs/SECURITY_STANDARD.md). The hard rules:
+
+- **Paper trading only.** The app refuses to start unless the broker address is Alpaca's paper endpoint. Never weaken that check or add a live mode. Only Blake can change this, through the real-money gate in the standard below.
 - **No secrets in git.** This repository is public. Local keys go in `cloud/trade/.dev.vars` (ignored by git); hosted keys go in with `wrangler secret put`.
 - **Own database.** The app never connects to another project's database.
 - **Demo users stay local.** Their passwords are public. Never run `scripts/seed-local.sql` against a hosted database.
@@ -17,4 +19,4 @@ Please do not open a public issue for a security problem. Use **Security → Rep
 
 ## Checks
 
-CI runs the tests, fails on high or critical dependency advisories, and scans for committed secrets. Actions are pinned to commit hashes. Dependabot proposes updates weekly.
+CI runs the tests, fails on high or critical dependency advisories, checks package signatures, reviews newly added packages, and scans the code for weaknesses and committed secrets. Actions are pinned to commit hashes. Dependabot proposes updates weekly.
