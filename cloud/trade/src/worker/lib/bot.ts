@@ -15,6 +15,12 @@ const STOP_BEFORE_CLOSE = 15;
 const PLAN_ANYWAY_FROM = 12 * 60;
 /** Keeps one check well inside Alpaca's 200 requests a minute. The rest go out 5 minutes later. */
 const MAX_ORDERS_PER_TICK = 40;
+/**
+ * Two limits checked again on every order, whatever the strategy asked for, so a mistake in
+ * it cannot place one huge order or an endless stream of them. Sales are never blocked by them.
+ */
+const POSITION_LIMIT_ROOM = 1.05;
+const MAX_BUYS_PER_DAY = 250;
 /** Tries per stock before giving up on it for the month. */
 const MAX_TRIES = 5;
 const LOCK_SECONDS = 240;
@@ -271,10 +277,10 @@ async function planChange(
     ...plan.map((l) =>
       db
         .prepare(
-          `INSERT INTO trade_decisions (user_id, broker, decided_at, session, symbol, action, reason)
-           VALUES (?, ?, ?, 'regular', ?, ?, ?)`,
+          `INSERT INTO trade_decisions (user_id, broker, decided_at, session, symbol, action, reason, mid)
+           VALUES (?, ?, ?, 'regular', ?, ?, ?, ?)`,
         )
-        .bind(config.user_id, broker.name, nowSec, l.symbol, l.action, l.reason),
+        .bind(config.user_id, broker.name, nowSec, l.symbol, l.action, l.reason, l.price ?? null),
     ),
   ]);
   return change;
@@ -320,7 +326,8 @@ async function carryOut(
     const todo = left(side).filter((l) => !isOpen(l));
     if (!todo.length) return { sent: 0, busy: open };
     const quotes = await freshQuotes(broker, todo.map((l) => l.symbol), nowSec);
-    let cash = side === "buy" ? await freeCash(db, config, broker) : 0;
+    const limits = side === "buy" ? await buyLimits(db, config, broker, nowSec) : null;
+    let cash = limits?.cash ?? 0;
     let sent = 0;
     let later = 0;
     for (const l of todo) {
@@ -338,9 +345,17 @@ async function carryOut(
       // Selling all of it uses the exact holding. Otherwise round down, never past what is held or wanted.
       const quantity = l.quantity === 0 ? held.get(l.symbol)! : Math.floor(Math.abs(missing(l)) * 1e6 + 1e-3) / 1e6;
       const limit = roundPrice(side === "buy" ? quote.ask * (1 + PRICE_ROOM) : quote.bid * (1 - PRICE_ROOM));
-      if (side === "buy" && quantity * limit > cash) {
-        problems.set(l.symbol, "not enough cash");
-        continue;
+      if (limits) {
+        const after = ((held.get(l.symbol) ?? 0) + quantity) * quote.ask;
+        const refusal =
+          after > limits.perStock ? "over the limit for one stock"
+          : limits.buysLeft - sent <= 0 ? "over the limit of purchases for one day"
+          : quantity * limit > cash ? "not enough cash"
+          : null;
+        if (refusal) {
+          problems.set(l.symbol, refusal);
+          continue;
+        }
       }
       if (!(await stillEnabled(db, config.user_id))) return { sent, busy: true, stopped: true };
       const order = await submitOrder(db, broker, {
@@ -395,19 +410,25 @@ async function freshQuotes(broker: Broker, symbols: string[], nowSec: number) {
   return Object.fromEntries(Object.entries(quotes).filter(([, q]) => nowSec * 1000 - q.at <= MAX_PRICE_AGE_MS));
 }
 
-/** Cash not already promised to open buy orders. */
-async function freeCash(db: D1Database, config: BotConfig, broker: Broker): Promise<number> {
-  const [account, reserved] = await Promise.all([
+/** What may still be bought: cash not promised to open orders, the most in one stock, and purchases today. */
+async function buyLimits(db: D1Database, config: BotConfig, broker: Broker, nowSec: number) {
+  const [account, orders] = await Promise.all([
     broker.getAccount(),
     db
       .prepare(
-        `SELECT COALESCE(SUM((quantity - filled_quantity) * limit_price), 0) AS usd FROM trade_orders
-         WHERE user_id = ? AND broker = ? AND side = 'buy' AND status IN ('pending', 'submitted')`,
+        `SELECT COALESCE(SUM(CASE WHEN status IN ('pending', 'submitted') THEN (quantity - filled_quantity) * limit_price END), 0) AS promised,
+                SUM(created_at >= ?) AS today
+         FROM trade_orders WHERE user_id = ? AND broker = ? AND side = 'buy'
+           AND (created_at >= ? OR status IN ('pending', 'submitted'))`,
       )
-      .bind(config.user_id, broker.name)
-      .first<{ usd: number }>(),
+      .bind(nowSec - 12 * 3600, config.user_id, broker.name, nowSec - 12 * 3600)
+      .first<{ promised: number; today: number | null }>(),
   ]);
-  return (account.cash ?? 0) - (reserved?.usd ?? 0);
+  return {
+    cash: (account.cash ?? 0) - (orders?.promised ?? 0),
+    perStock: account.equity == null ? 0 : runValue(config, account.equity) * config.run_max_position_pct! * POSITION_LIMIT_ROOM,
+    buysLeft: MAX_BUYS_PER_DAY - (orders?.today ?? 0),
+  };
 }
 
 async function stillEnabled(db: D1Database, userId: string): Promise<boolean> {
