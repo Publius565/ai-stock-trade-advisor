@@ -98,3 +98,7 @@ The app has its own database, `agent-green-db`. It no longer uses Publiusly's.
 7. `npm run user:create` to make your login. Never run the local seed file against the hosted database.
 
 The bot stays off until someone presses Start on the Bot page.
+
+### Update it
+
+Migrate first, then deploy, every time: `npm run db:migrate:remote`, then `npm run deploy`. New code on an old database can break sign-in, and with it the Stop button, while the bot keeps trading. `npm run deploy` checks this and refuses if a migration is missing.

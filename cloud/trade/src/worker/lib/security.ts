@@ -47,7 +47,8 @@ export function number(v: unknown, name: string, min: number, max: number): numb
 
 export function ticker(v: unknown): string {
   const symbol = typeof v === "string" ? v.trim().toUpperCase() : "";
-  if (!/^[A-Z]{1,5}(\.[A-Z])?$/.test(symbol)) throw new BadInput("symbol must be a US stock ticker");
+  // Wide enough for preferred shares and warrants, so nothing the account holds is refused on sale.
+  if (!/^[A-Z]{1,6}(\.[A-Z]{1,3}){0,2}$/.test(symbol)) throw new BadInput("symbol must be a US stock ticker");
   return symbol;
 }
 

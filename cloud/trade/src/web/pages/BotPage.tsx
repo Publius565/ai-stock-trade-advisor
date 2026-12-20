@@ -60,7 +60,18 @@ export function BotPage() {
     setBusy(false);
   };
 
-  if (!status) return <p className={error ? "error" : "muted"}>{error ?? "Loading…"}</p>;
+  if (!status) {
+    if (!error) return <p className="muted">Loading…</p>;
+    // Stopping must not depend on the rest of the page.
+    return (
+      <div className="panel">
+        <p className="error" role="alert">{error}</p>
+        <button type="button" className="danger" disabled={busy} onClick={() => void act(api.stopBot)}>
+          Stop trading now
+        </button>
+      </div>
+    );
+  }
   const { config, scorecard: card } = status;
   const running = config.enabled === 1;
   const finished = card?.complete === true && !running && card.open_positions === 0;
@@ -82,6 +93,7 @@ export function BotPage() {
           Simulated broker: prices are invented, so these results mean nothing. Add Alpaca paper keys to use real quotes.
         </p>
       )}
+      {status.setup_problem && <p className="error" role="alert">{status.setup_problem}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {config.last_error && <p className="error" role="alert">Last check failed: {config.last_error}</p>}
 

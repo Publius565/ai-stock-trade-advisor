@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/worker/app";
 import worker from "../src/worker/index";
 import { AlpacaBroker } from "../src/worker/lib/alpaca";
-import { fromOwnPages, signInMail } from "../src/worker/lib/security";
+import { fetchMovers } from "../src/worker/lib/scanner";
+import { runReviews } from "../src/worker/lib/review";
+import { fromOwnPages, signInMail, ticker } from "../src/worker/lib/security";
 import { mailHtml } from "../src/worker/lib/email";
 import { WATCH_CRON } from "../src/worker/lib/watch";
 import type { Env } from "../src/worker/types";
@@ -206,6 +208,8 @@ describe("input", () => {
     const cookie = await signIn();
     const order = { symbol: "SPY", side: "buy", quantity: 1, order_type: "limit", limit_price: 10 };
     const profile = { risk_tolerance: "moderate", max_position_pct: 0.1, stop_loss_pct: 0.05, take_profit_pct: 0.15, portfolio_value: 100000 };
+    const stored = async () => Promise.all(["trade_orders", "trade_profiles", "trade_watchlists"].map(async (t) => (await env.DB.prepare(`SELECT * FROM ${t}`).all()).results));
+    const before = await stored();
     const bad: Array<[string, string, unknown]> = [
       ...[{ symbol: "../account" }, { symbol: 5 }, { symbol: "" }, { side: "short" }, { side: ["buy"] }, { quantity: 0 }, { quantity: 1.5 }, { quantity: "1" },
         { quantity: 1e9 }, { order_type: "stop" }, { limit_price: null }, { limit_price: -1 }, { limit_price: "10" }].map((x) => ["POST", "/api/orders", { ...order, ...x }] as [string, string, unknown]),
@@ -221,16 +225,23 @@ describe("input", () => {
     }
     expect((await call("POST", "/api/orders", { cookie, raw: "{not json" })).status).toBe(400);
     expect((await call("GET", "/api/quote/..%2Faccount", { cookie })).status).toBe(400);
-    for (const table of ["trade_orders", "trade_profiles"]) {
-      const { results } = await env.DB.prepare(`SELECT * FROM ${table} WHERE user_id = ? AND ${table === "trade_orders" ? "1" : "updated_at"} > 0`).bind(USER).all();
-      expect(results.filter((r: any) => table === "trade_orders" || r.risk_tolerance !== "moderate"), table).toEqual([]);
-    }
+    expect(await stored()).toEqual(before);
     expect((await call("PUT", "/api/profile", { cookie, body: profile })).status).toBe(200);
   });
 
   it("is limited in size", async () => {
     const res = await call("POST", "/api/auth/login", { raw: JSON.stringify({ email: "x".repeat(20_000) }), headers: { "Content-Length": "20012" } });
     expect(res.status).toBe(413);
+    // Without a declared length the body is counted as it arrives.
+    const stream = new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(`{"email":"${"x".repeat(20_000)}"}`)); c.close(); } });
+    const headers = { "Sec-Fetch-Site": "same-origin", "Transfer-Encoding": "chunked" };
+    const chunked = new Request(`${HOST}/api/auth/login`, { method: "POST", headers, body: stream, duplex: "half" } as RequestInit);
+    expect((await createApp().request(chunked, undefined, env)).status).toBe(413);
+  });
+
+  it("does not refuse a symbol the account could hold", () => {
+    for (const s of ["SPY", "brk.b", "PCG.PRA", "ACHR.WS", "XYZ.WS.A"]) expect(ticker(s)).toBe(s.toUpperCase());
+    for (const s of ["", "A/B", "../X", "SPY?x=1", "A B", ".A", "TOOLONGX", null, ["SPY"]]) expect(() => ticker(s), String(s)).toThrow();
   });
 });
 
@@ -244,6 +255,31 @@ describe("the record", () => {
     expect(events()).toEqual(["sign_in", "bot_start", "bot_stop", "refused", "sign_out"]);
     expect(logs[1]).toMatchObject({ user: USER, new_run: false, ok: true });
     expect(logs[3]).toMatchObject({ reason: "not_signed_in", path: "/api/orders" });
+    expect(logs[4]).toMatchObject({ user: USER });
+  });
+
+  it("has no sign-out for someone who was not signed in, and keeps a failed start", async () => {
+    expect((await call("POST", "/api/auth/logout")).status).toBe(200);
+    expect(logs).toEqual([]);
+    const cookie = await signIn();
+    env.ALLOW_SIMULATED = undefined;
+    expect((await call("POST", "/api/bot/start", { cookie, body: {} })).status).toBe(500);
+    expect(logs.at(-1)).toMatchObject({ event: "bot_start", user: USER, ok: false });
+  });
+});
+
+describe("when the Alpaca keys are removed", () => {
+  it("the Bot page still loads, and Stop still turns the bot off", async () => {
+    const cookie = await signIn();
+    await call("POST", "/api/bot/start", { cookie, body: {} });
+    env.ALLOW_SIMULATED = undefined; // no keys and no permission to simulate
+    const status = await call("GET", "/api/bot/status", { cookie });
+    expect(status.status).toBe(200);
+    expect(await status.json()).toMatchObject({ broker: null, setup_problem: expect.stringMatching(/No Alpaca keys/), config: { enabled: 1 } });
+    for (const path of ["/api/orders", "/api/positions"]) expect((await call("GET", path, { cookie })).status, path).toBe(200);
+    // An error, because open orders at Alpaca could not be cancelled. The bot itself is off.
+    expect((await call("POST", "/api/bot/stop", { cookie })).status).toBe(500);
+    expect(await (await call("GET", "/api/bot/status", { cookie })).json()).toMatchObject({ config: { enabled: 0 } });
   });
 });
 
@@ -257,5 +293,24 @@ describe("outside services", () => {
     await expect(new AlpacaBroker("k", "s").getAccount()).rejects.toThrow(/302/);
     expect(seen).toHaveLength(1);
     expect(seen[0]!.redirect).toBe("manual");
+  });
+
+  it("nor with the Alpha Vantage or Claude key", async () => {
+    const seen: Array<[string, RequestInit]> = [];
+    vi.stubGlobal("fetch", async (url: string | URL | Request, init: RequestInit) => {
+      seen.push([String(url), init]);
+      return new Response(null, { status: 302, headers: { Location: "https://evil.example" } });
+    });
+    env.ALPHA_VANTAGE_API_KEY = "k";
+    await expect(fetchMovers(env, USER)).rejects.toThrow(/302/);
+    env.ANTHROPIC_API_KEY = "k";
+    const cookie = await signIn();
+    await call("POST", "/api/bot/start", { cookie, body: {} });
+    const t = Math.floor(Date.now() / 1000) + 60;
+    await env.DB.prepare(`INSERT INTO trade_decisions (user_id, broker, decided_at, session, symbol, action, reason) VALUES (?, 'mock', ?, 'regular', 'SPY', 'hold', 'x')`).bind(USER, t).run();
+    vi.setSystemTime(t * 1000 + 1000);
+    await runReviews(env, new Date());
+    expect(seen.map(([url]) => new URL(url).hostname)).toEqual(["www.alphavantage.co", "api.anthropic.com"]);
+    for (const [url, init] of seen) expect(init.redirect, url).toBe("manual");
   });
 });

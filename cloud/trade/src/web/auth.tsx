@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { api, type AuthUser } from "./api";
+import { api, SIGNED_OUT, type AuthUser } from "./api";
 
 type AuthState = {
   user: AuthUser | null;
@@ -36,6 +36,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    const signedOut = () => setUser(null);
+    window.addEventListener(SIGNED_OUT, signedOut);
+    return () => window.removeEventListener(SIGNED_OUT, signedOut);
+  }, []);
 
   const login = async (email: string, password: string) => {
     const { user } = await api.login(email, password);

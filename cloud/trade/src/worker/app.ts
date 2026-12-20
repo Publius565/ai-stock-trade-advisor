@@ -132,8 +132,13 @@ export function createApp() {
 
   app.post("/api/auth/logout", async (c) => {
     const auth = authFor(c);
-    await auth.logout(auth.readCookie(c.req.header("Cookie") ?? null));
-    audit(c, "sign_out");
+    const token = auth.readCookie(c.req.header("Cookie") ?? null);
+    const user = await auth.resolveSession(token);
+    await auth.logout(token);
+    if (user) {
+      c.set("user", user);
+      audit(c, "sign_out");
+    }
     c.header("Set-Cookie", auth.clearCookieHeader());
     return c.json({ ok: true });
   });
@@ -391,9 +396,9 @@ export function createApp() {
 
   app.get("/api/orders", async (c) => {
     const user = c.get("user");
-    const broker = await createBroker(c.env, user.id);
     let warning: string | undefined;
     try {
+      const broker = await createBroker(c.env, user.id);
       const problems = await syncOrders(c.env.DB, broker, user.id, unixNow());
       if (problems.length) warning = `Some orders could not be refreshed: ${problems.join("; ")}`;
     } catch (e) {
@@ -451,9 +456,10 @@ export function createApp() {
 
   app.get("/api/positions", async (c) => {
     const user = c.get("user");
-    const broker = await createBroker(c.env, user.id);
-    let source = broker.name;
+    let source: string;
     try {
+      const broker = await createBroker(c.env, user.id);
+      source = broker.name;
       await syncPositions(c.env.DB, broker, user.id, unixNow());
     } catch {
       source = "last stored copy, broker unavailable";
@@ -474,9 +480,18 @@ export function createApp() {
       getScorecard(c.env.DB, config),
       recentDecisions(c.env.DB, user.id, c.req.query("trades") === "1"),
     ]);
+    // Keys may be gone on purpose. The page, and its Stop button, must still work.
+    let broker: string | null = null;
+    let setupProblem: string | undefined;
+    try {
+      broker = brokerName(c.env);
+    } catch (e) {
+      setupProblem = (e as Error).message;
+    }
     return c.json({
       config,
-      broker: brokerName(c.env),
+      broker,
+      setup_problem: setupProblem,
       traded_sessions: tradedSessions(c.env),
       scorecard,
       decisions,
@@ -502,7 +517,10 @@ export function createApp() {
     // The page always sends a body, but Start without one means "continue this run".
     const body = await c.req.json<{ new_run?: unknown } | null>().catch(() => null);
     const newRun = body?.new_run === true;
-    const result = await startBot(c.env, c.get("user").id, new Date(), newRun);
+    const result = await startBot(c.env, c.get("user").id, new Date(), newRun).catch((e) => {
+      audit(c, "bot_start", { new_run: newRun, ok: false });
+      throw e;
+    });
     audit(c, "bot_start", { new_run: newRun, ok: result.ok });
     return result.ok ? c.json(result) : c.json({ error: result.error }, 409);
   });

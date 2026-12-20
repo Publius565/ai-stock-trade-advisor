@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { useAuth } from "./auth";
 import { LoginPage } from "./pages/LoginPage";
@@ -18,6 +19,13 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
 
 function Shell({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth();
+  const [error, setError] = useState<string | null>(null);
+  const leave = (everywhere: boolean) => {
+    setError(null);
+    logout(everywhere).catch(() =>
+      setError(everywhere ? "Your other sessions may still be open. Try again." : "You are still signed in. Try again."),
+    );
+  };
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -36,14 +44,15 @@ function Shell({ children }: { children: React.ReactNode }) {
           <p className="muted" style={{ fontSize: "0.85rem" }}>
             {user?.email}
           </p>
-          <button className="secondary" type="button" onClick={() => void logout()}>
+          <button className="secondary" type="button" onClick={() => leave(false)}>
             Log out
           </button>
           <p style={{ marginTop: "0.5rem" }}>
-            <button className="secondary" type="button" onClick={() => void logout(true)}>
+            <button className="secondary" type="button" onClick={() => leave(true)}>
               Log out everywhere
             </button>
           </p>
+          {error && <p className="error" role="alert">{error}</p>}
         </div>
       </aside>
       <main className="main">{children}</main>
