@@ -1,7 +1,7 @@
 import type { BrokerAccount, Env, OrderSide, OrderType } from "../types";
 import { AlpacaBroker } from "./alpaca";
 import { loadMockBroker } from "./mock";
-import { ALL_SESSIONS, type CalendarDay, type Session } from "./session";
+import type { CalendarDay, Session } from "./session";
 
 export type PlaceOrderInput = {
   symbol: string;
@@ -96,15 +96,6 @@ export function brokerName(env: Pick<Env, "ALPACA_API_KEY" | "ALPACA_SECRET_KEY"
     throw new Error("Set both ALPACA_API_KEY and ALPACA_SECRET_KEY, or neither");
   }
   return env.ALPACA_API_KEY ? "alpaca" : "mock";
-}
-
-/**
- * Sessions the bot may trade. Alpaca's free plan has an overnight feed and IEX, and
- * IEX has almost no quotes before 9 AM or after 4 PM. Without a quote the bot cannot
- * sell, so it stays out of those hours. The simulated broker follows the same rule.
- */
-export function tradedSessions(env: Pick<Env, "ALPACA_DATA_PLAN">): Session[] {
-  return env.ALPACA_DATA_PLAN === "plus" ? ALL_SESSIONS : ["overnight", "regular"];
 }
 
 export async function createBroker(

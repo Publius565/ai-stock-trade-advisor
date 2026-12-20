@@ -15,13 +15,9 @@ export function DashboardPage() {
             <span className="muted">Paper trade</span>
             <strong>{user?.permissions.paper_trade ? "Enabled" : "Off"}</strong>
           </div>
-          <div className="stat">
-            <span className="muted">ML (later)</span>
-            <strong>{user?.permissions.ml ? "Enabled" : "Off"}</strong>
-          </div>
         </div>
         <p className="muted" style={{ marginTop: "1rem", marginBottom: 0 }}>
-          Use the sidebar for the bot, orders, positions, and profile.
+          Use the menu for the bot, its stock research, orders, positions and your profile.
         </p>
       </div>
     </div>

@@ -9,8 +9,8 @@ const row = (figures: object = {}, review: object = {}, extra: object = {}) => (
   trade_date: "2026-12-21",
   broker: "alpaca",
   period_start: at("2026-12-21T01:00:00Z"),
-  figures_json: JSON.stringify({ checks: 174, buys: 1, sells: 2, net_change: 12.4, run_net: -1038.1, spy_pct: 0.4, ...figures }),
-  review_json: JSON.stringify({ headline: "A quiet day.", what_it_did: ["Sold AAPL."], why_it_held_back: [], anything_odd: [], ...review }),
+  figures_json: JSON.stringify({ holdings: 61, buys: 1, sells: 2, net_change: 12.4, run_net: -1038.1, run_pct: -1.04, spy_pct: 0.4, list_pct: 0.2, ...figures }),
+  review_json: JSON.stringify({ headline: "A quiet day.", what_it_did: ["Sold AAPL."], what_moved_it: [], anything_odd: [], ...review }),
   ...extra,
 });
 
@@ -28,12 +28,13 @@ describe("review email", () => {
     expect(flat.big).toBe("$0.00");
     expect(flat.bigTone).toBeUndefined();
     expect(flat.stats).toHaveLength(2);
+    expect(reviewMail(row({ buys: 0, sells: 0 })).stats!.at(-1)).toEqual(["Stocks held", "61"]);
   });
 
   it("says \"today\" only when it covers one trading day", () => {
     const from = (iso: string) => reviewMail(row({}, {}, { period_start: at(iso) })).bigNote;
-    expect(from("2026-12-18T21:22:00Z")).toBe("today, after costs"); // Friday to Monday
-    expect(from("2026-12-17T21:22:00Z")).toBe("since Dec 17, after costs"); // Friday's review failed
+    expect(from("2026-12-18T21:22:00Z")).toBe("today"); // Friday to Monday
+    expect(from("2026-12-17T21:22:00Z")).toBe("since Dec 17"); // Friday's review failed
   });
 
   it("counts the day a run starts on, when it starts before the close", () => {
@@ -61,7 +62,7 @@ describe("email versions", () => {
 
   it("never turns text from Claude or a log into markup", () => {
     const mails: Mail[] = [
-      reviewMail(row({}, { headline: nasty, what_it_did: [nasty], why_it_held_back: [nasty], anything_odd: [nasty] })),
+      reviewMail(row({}, { headline: nasty, what_it_did: [nasty], what_moved_it: [nasty], anything_odd: [nasty] })),
       problemMail({ title: "checks are failing", detail: `The last error was:\n${nasty}` }),
     ];
     for (const m of mails) {
