@@ -11,8 +11,16 @@ export const BENCHMARK = "SPY";
 /** Starts after the jumpy first half hour, and leaves time to finish before the close. */
 const TRADE_FROM = 10 * 60;
 const STOP_BEFORE_CLOSE = 15;
+/** Until noon, wait for every wanted stock to have a price. After that, plan without the missing ones. */
+const PLAN_ANYWAY_FROM = 12 * 60;
 /** Keeps one check well inside Alpaca's 200 requests a minute. The rest go out 5 minutes later. */
 const MAX_ORDERS_PER_TICK = 40;
+/**
+ * Two limits checked again on every order, whatever the strategy asked for, so a mistake in
+ * it cannot place one huge order or an endless stream of them. Sales are never blocked by them.
+ */
+const POSITION_LIMIT_ROOM = 1.05;
+const MAX_BUYS_PER_DAY = 250;
 /** Tries per stock before giving up on it for the month. */
 const MAX_TRIES = 5;
 const LOCK_SECONDS = 240;
@@ -40,6 +48,8 @@ export type BotConfig = {
   last_tick_at: number | null;
   last_session: string | null;
   last_error: string | null;
+  /** When it was last started, stopped or told to sell everything. */
+  updated_at: number;
 };
 
 export async function getConfig(db: D1Database, userId: string): Promise<BotConfig> {
@@ -55,7 +65,7 @@ export async function getConfig(db: D1Database, userId: string): Promise<BotConf
   return (await db
     .prepare(
       `SELECT user_id, enabled, run_broker, run_started_at, run_risk, run_max_position_pct, run_capital,
-              run_start_equity, run_start_spy, selling_out, last_tick_at, last_session, last_error
+              run_start_equity, run_start_spy, selling_out, last_tick_at, last_session, last_error, updated_at
        FROM trade_bot_config WHERE user_id = ?`,
     )
     .bind(userId)
@@ -94,7 +104,7 @@ export async function runAllBots(env: Env, scheduledAt: Date): Promise<void> {
   const users = await env.DB.prepare(
     `SELECT c.user_id FROM trade_bot_config c
      JOIN app_memberships m ON m.user_id = c.user_id AND m.app_id = ?
-     WHERE m.status = 'active' AND c.run_broker IS NOT NULL`,
+     WHERE m.status = 'active' AND c.run_broker IS NOT NULL AND c.run_capital IS NOT NULL`,
   )
     .bind(env.APP_ID || "trade")
     .all<{ user_id: string }>();
@@ -141,6 +151,7 @@ export async function runTick(env: Env, userId: string, at: Date): Promise<TickR
 async function tick(env: Env, userId: string, now: Date, nowSec: number): Promise<TickResult> {
   const db = env.DB;
   const config = await getConfig(db, userId);
+  if (config.run_capital == null || config.run_risk == null) return { session: null, orders: 0, note: "no run" };
   const broker = await createBroker(env, userId, now);
   if (broker.name !== config.run_broker) {
     throw new Error(
@@ -164,6 +175,13 @@ async function tick(env: Env, userId: string, now: Date, nowSec: number): Promis
 
   const positions = await syncPositions(db, broker, userId, nowSec);
   let change = await openChange(db, config);
+  if (change && change.as_of !== (config.selling_out ? EXIT : lastFullMonth(now))) {
+    await db
+      .prepare(`UPDATE strategy_changes SET status = 'done', finished_at = ?, note = 'Not finished before the next change' WHERE id = ?`)
+      .bind(nowSec, change.id)
+      .run();
+    change = null;
+  }
   if (!change) {
     const made = await planChange(env, config, broker, positions, now, nowSec, date);
     if (typeof made === "string") return idle(made);
@@ -225,7 +243,7 @@ async function planChange(
     if (list?.as_of !== month) throw new Error(`The stock list for ${month} is not ready, so the portfolio could not be updated`);
     const { equity } = await broker.getAccount();
     if (equity == null) throw new Error("The broker did not report the account's value");
-    const quotes = await broker.getQuotes([...new Set([BENCHMARK, ...list.items.map((x) => x.symbol), ...held.keys()])], "regular");
+    const quotes = await freshQuotes(broker, [...new Set([BENCHMARK, ...list.items.map((x) => x.symbol), ...held.keys()])], nowSec);
     const spy = quotes[BENCHMARK];
     if (!spy) throw new Error(`No price for ${BENCHMARK}`);
     if (config.run_start_spy == null) {
@@ -234,37 +252,35 @@ async function planChange(
         .bind((spy.bid + spy.ask) / 2, config.user_id)
         .run();
     }
+    const targets = targetWeights(list.items, config.run_risk!, config.run_max_position_pct!);
+    const unpriced = [...targets.keys()].filter((s) => !quotes[s]);
+    if (unpriced.length && easternTime(now).minutes < PLAN_ANYWAY_FROM) {
+      return `waiting for a price for ${unpriced.slice(0, 5).join(", ")}`;
+    }
     plan = makePlan({
       items: list.items,
-      targets: targetWeights(list.items, config.run_risk!, config.run_max_position_pct!),
+      targets,
       held,
       quotes,
       value: runValue(config, equity),
     });
   }
 
-  const previous = await db
-    .prepare(
-      `SELECT list_pct FROM strategy_days WHERE user_id = ? AND broker = ? AND run_started_at = ? AND list_pct IS NOT NULL
-       ORDER BY day DESC LIMIT 1`,
-    )
-    .bind(...runKey(config))
-    .first<{ list_pct: number }>();
   const change: Change = { id: newId("chg"), as_of: month, created_at: nowSec, status: "selling", plan };
   await db.batch([
     db
       .prepare(
-        `INSERT INTO strategy_changes (id, user_id, broker, run_started_at, as_of, trade_day, created_at, status, plan_json, list_index)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'selling', ?, ?)`,
+        `INSERT INTO strategy_changes (id, user_id, broker, run_started_at, as_of, trade_day, created_at, status, plan_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'selling', ?)`,
       )
-      .bind(change.id, ...runKey(config), month, day, nowSec, JSON.stringify(plan), 1 + (previous?.list_pct ?? 0) / 100),
+      .bind(change.id, ...runKey(config), month, day, nowSec, JSON.stringify(plan)),
     ...plan.map((l) =>
       db
         .prepare(
-          `INSERT INTO trade_decisions (user_id, broker, decided_at, session, symbol, action, reason)
-           VALUES (?, ?, ?, 'regular', ?, ?, ?)`,
+          `INSERT INTO trade_decisions (user_id, broker, decided_at, session, symbol, action, reason, mid)
+           VALUES (?, ?, ?, 'regular', ?, ?, ?, ?)`,
         )
-        .bind(config.user_id, broker.name, nowSec, l.symbol, l.action, l.reason),
+        .bind(config.user_id, broker.name, nowSec, l.symbol, l.action, l.reason, l.price ?? null),
     ),
   ]);
   return change;
@@ -285,11 +301,12 @@ async function carryOut(
   const held = new Map(positions.map((p) => [p.symbol, p.quantity]));
   const past = await db
     .prepare(
-      `SELECT symbol, COUNT(*) AS tries, SUM(status IN ('pending', 'submitted')) AS open,
+      `SELECT symbol, SUM(created_at >= ?) AS tries, SUM(status IN ('pending', 'submitted')) AS open,
               MAX(CASE WHEN status = 'rejected' THEN message END) AS refused
        FROM trade_orders WHERE user_id = ? AND broker = ? AND source = 'bot' AND created_at >= ? GROUP BY symbol`,
     )
-    .bind(config.user_id, broker.name, change.created_at)
+    // Orders cancelled by pressing Stop do not use up tries.
+    .bind(Math.max(change.created_at, config.updated_at), config.user_id, broker.name, change.created_at)
     .all<{ symbol: string; tries: number; open: number; refused: string | null }>();
   const history = new Map(past.results.map((r) => [r.symbol, r]));
 
@@ -308,8 +325,9 @@ async function carryOut(
     const open = trades.some((l) => l.action === side && isOpen(l));
     const todo = left(side).filter((l) => !isOpen(l));
     if (!todo.length) return { sent: 0, busy: open };
-    const quotes = await broker.getQuotes(todo.map((l) => l.symbol), "regular");
-    let cash = side === "buy" ? await freeCash(db, config, broker) : 0;
+    const quotes = await freshQuotes(broker, todo.map((l) => l.symbol), nowSec);
+    const limits = side === "buy" ? await buyLimits(db, config, broker, nowSec) : null;
+    let cash = limits?.cash ?? 0;
     let sent = 0;
     let later = 0;
     for (const l of todo) {
@@ -327,9 +345,17 @@ async function carryOut(
       // Selling all of it uses the exact holding. Otherwise round down, never past what is held or wanted.
       const quantity = l.quantity === 0 ? held.get(l.symbol)! : Math.floor(Math.abs(missing(l)) * 1e6 + 1e-3) / 1e6;
       const limit = roundPrice(side === "buy" ? quote.ask * (1 + PRICE_ROOM) : quote.bid * (1 - PRICE_ROOM));
-      if (side === "buy" && quantity * limit > cash) {
-        problems.set(l.symbol, "not enough cash");
-        continue;
+      if (limits) {
+        const after = ((held.get(l.symbol) ?? 0) + quantity) * quote.ask;
+        const refusal =
+          after > limits.perStock ? "over the limit for one stock"
+          : limits.buysLeft - sent <= 0 ? "over the limit of purchases for one day"
+          : quantity * limit > cash ? "not enough cash"
+          : null;
+        if (refusal) {
+          problems.set(l.symbol, refusal);
+          continue;
+        }
       }
       if (!(await stillEnabled(db, config.user_id))) return { sent, busy: true, stopped: true };
       const order = await submitOrder(db, broker, {
@@ -376,19 +402,33 @@ async function carryOut(
   return { orders: 0, note: change.as_of === EXIT ? "everything sold" : "portfolio up to date" };
 }
 
-/** Cash not already promised to open buy orders. */
-async function freeCash(db: D1Database, config: BotConfig, broker: Broker): Promise<number> {
-  const [account, reserved] = await Promise.all([
+/** Prices older than this are left out: the stock may be halted. The free plan's are 15 minutes old. */
+const MAX_PRICE_AGE_MS = 60 * 60_000;
+
+async function freshQuotes(broker: Broker, symbols: string[], nowSec: number) {
+  const quotes = await broker.getQuotes(symbols, "regular");
+  return Object.fromEntries(Object.entries(quotes).filter(([, q]) => nowSec * 1000 - q.at <= MAX_PRICE_AGE_MS));
+}
+
+/** What may still be bought: cash not promised to open orders, the most in one stock, and purchases today. */
+async function buyLimits(db: D1Database, config: BotConfig, broker: Broker, nowSec: number) {
+  const [account, orders] = await Promise.all([
     broker.getAccount(),
     db
       .prepare(
-        `SELECT COALESCE(SUM((quantity - filled_quantity) * limit_price), 0) AS usd FROM trade_orders
-         WHERE user_id = ? AND broker = ? AND side = 'buy' AND status IN ('pending', 'submitted')`,
+        `SELECT COALESCE(SUM(CASE WHEN status IN ('pending', 'submitted') THEN (quantity - filled_quantity) * limit_price END), 0) AS promised,
+                SUM(created_at >= ?) AS today
+         FROM trade_orders WHERE user_id = ? AND broker = ? AND side = 'buy'
+           AND (created_at >= ? OR status IN ('pending', 'submitted'))`,
       )
-      .bind(config.user_id, broker.name)
-      .first<{ usd: number }>(),
+      .bind(nowSec - 12 * 3600, config.user_id, broker.name, nowSec - 12 * 3600)
+      .first<{ promised: number; today: number | null }>(),
   ]);
-  return (account.cash ?? 0) - (reserved?.usd ?? 0);
+  return {
+    cash: (account.cash ?? 0) - (orders?.promised ?? 0),
+    perStock: account.equity == null ? 0 : runValue(config, account.equity) * config.run_max_position_pct! * POSITION_LIMIT_ROOM,
+    buysLeft: MAX_BUYS_PER_DAY - (orders?.today ?? 0),
+  };
 }
 
 async function stillEnabled(db: D1Database, userId: string): Promise<boolean> {
@@ -461,6 +501,13 @@ export async function getScorecard(db: D1Database, config: BotConfig, equity: nu
   };
 }
 
+const IN_USE = "Another user is already running the bot on this account";
+
+/** Everyone shares one broker account, so only one person's bot may act on it. */
+async function usedByAnother(db: D1Database, userId: string): Promise<boolean> {
+  return Boolean(await db.prepare(`SELECT 1 FROM trade_bot_config WHERE enabled = 1 AND user_id <> ?`).bind(userId).first());
+}
+
 /**
  * Turns the bot on. Continues the current run, or begins a fresh one the first time, after
  * a broker change, or when asked to. A fresh run takes its limits from the Profile page and
@@ -473,11 +520,7 @@ export async function startBot(
   newRun: boolean,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const db = env.DB;
-  const other = await db
-    .prepare(`SELECT 1 FROM trade_bot_config WHERE enabled = 1 AND user_id <> ?`)
-    .bind(userId)
-    .first();
-  if (other) return { ok: false, error: "Another user is already running the bot on this account" };
+  if (await usedByAnother(db, userId)) return { ok: false, error: IN_USE };
 
   const config = await getConfig(db, userId);
   const broker = await createBroker(env, userId, now);
@@ -488,22 +531,12 @@ export async function startBot(
 
   if (!fresh) {
     if (await hasEnded(db, config)) return { ok: false, error: "This run has ended. Start a new run instead" };
-    await db.batch([
-      // Changing your mind part-way through selling everything: plan this month's portfolio again.
-      ...(config.selling_out
-        ? [
-            db
-              .prepare(`DELETE FROM strategy_changes WHERE user_id = ? AND broker = ? AND run_started_at = ? AND as_of IN (?, ?)`)
-              .bind(...runKey(config), EXIT, lastFullMonth(now)),
-          ]
-        : []),
-      db
-        .prepare(
-          `UPDATE trade_bot_config SET enabled = 1, selling_out = 0, last_error = NULL, failing_since = NULL, updated_at = ?
-           WHERE user_id = ?`,
-        )
-        .bind(nowSec, userId),
-    ]);
+    await db
+      .prepare(
+        `UPDATE trade_bot_config SET enabled = 1, last_error = NULL, failing_since = NULL, updated_at = ? WHERE user_id = ?`,
+      )
+      .bind(nowSec, userId)
+      .run();
     return { ok: true };
   }
 
@@ -550,25 +583,54 @@ export async function hasEnded(db: D1Database, config: BotConfig): Promise<boole
 
 /** Sells everything over the next checks in regular hours, then turns the bot off. */
 export async function sellOut(env: Env, userId: string, now: Date): Promise<{ ok: true } | { ok: false; error: string }> {
-  const config = await getConfig(env.DB, userId);
-  if (config.run_capital == null || (await hasEnded(env.DB, config))) return { ok: false, error: "There is no run to end" };
+  const db = env.DB;
+  if (await usedByAnother(db, userId)) return { ok: false, error: IN_USE };
+  const config = await getConfig(db, userId);
+  if (config.run_capital == null) return { ok: false, error: "There is no run to end" };
   const nowSec = Math.floor(now.getTime() / 1000);
   const broker = await createBroker(env, userId, now);
   if (broker.name !== config.run_broker) return { ok: false, error: "The broker has changed since this run started" };
-  await syncOrders(env.DB, broker, userId, nowSec, { buy: 0, sell: Infinity });
-  await env.DB.batch([
-    env.DB
+  // Already ended, but something could not be sold then: try that again.
+  const ended = await hasEnded(db, config);
+  if (ended && !(await broker.getPositions()).length) return { ok: false, error: "There is no run to end" };
+  await syncOrders(db, broker, userId, nowSec, { buy: 0, sell: Infinity });
+  await db.batch([
+    ...(ended ? [deleteChanges(db, config, [EXIT])] : []),
+    db
       .prepare(
         `UPDATE strategy_changes SET status = 'done', finished_at = ?, note = 'Ended early to sell everything'
          WHERE user_id = ? AND broker = ? AND run_started_at = ? AND status <> 'done' AND as_of <> ?`,
       )
       .bind(nowSec, ...runKey(config), EXIT),
-    env.DB
+    db
       .prepare(`UPDATE trade_bot_config SET enabled = 1, selling_out = 1, updated_at = ? WHERE user_id = ?`)
       .bind(nowSec, userId),
   ]);
   return { ok: true };
 }
+
+/** Changes your mind part-way through selling everything: this month's portfolio is planned and bought again. */
+export async function keepStocks(env: Env, userId: string, now: Date): Promise<{ ok: true } | { ok: false; error: string }> {
+  const db = env.DB;
+  if (await usedByAnother(db, userId)) return { ok: false, error: IN_USE };
+  const config = await getConfig(db, userId);
+  if (!config.selling_out) return { ok: false, error: "The bot is not selling everything" };
+  const nowSec = Math.floor(now.getTime() / 1000);
+  const broker = await createBroker(env, userId, now);
+  await syncOrders(db, broker, userId, nowSec, { buy: 0, sell: 0 });
+  await db.batch([
+    deleteChanges(db, config, [EXIT, lastFullMonth(now)]),
+    db
+      .prepare(`UPDATE trade_bot_config SET enabled = 1, selling_out = 0, updated_at = ? WHERE user_id = ?`)
+      .bind(nowSec, userId),
+  ]);
+  return { ok: true };
+}
+
+const deleteChanges = (db: D1Database, config: BotConfig, months: [string, string?]) =>
+  db
+    .prepare(`DELETE FROM strategy_changes WHERE user_id = ? AND broker = ? AND run_started_at = ? AND as_of IN (?, ?)`)
+    .bind(...runKey(config), months[0], months[1] ?? months[0]);
 
 /** Kill switch: no new orders from here on, and open bot orders are cancelled. */
 export async function stopBot(env: Env, userId: string, now: Date): Promise<void> {

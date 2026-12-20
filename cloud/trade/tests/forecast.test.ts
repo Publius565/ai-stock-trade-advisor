@@ -16,7 +16,7 @@ const all = async (sql: string) => (await env.DB.prepare(sql).all<any>()).result
 
 beforeEach(async () => {
   vi.useFakeTimers({ now: FRIDAY, toFake: ["Date"] });
-  env = { DB: testDb(), APP_ID: "trade", SESSION_TTL_SECONDS: "3600", ANTHROPIC_API_KEY: "test-key" } as Env;
+  env = { DB: testDb(), APP_ID: "trade", SESSION_TTL_SECONDS: "3600", ALLOW_SIMULATED: "true", ANTHROPIC_API_KEY: "test-key" } as Env;
   await ensureStockList(env, FRIDAY);
   calls = [];
   answer = (symbols) => ({ forecasts: symbols.map((symbol, i) => ({ symbol, beat_pct: 70 - (i % 41), reason: "Strong past year." })) });

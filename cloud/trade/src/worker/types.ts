@@ -6,6 +6,8 @@ export interface Env {
   ALPACA_API_KEY?: string;
   ALPACA_SECRET_KEY?: string;
   ALPACA_BASE_URL?: string;
+  /** "true" lets the app run on invented prices without Alpaca keys. Local only: never set it when hosted. */
+  ALLOW_SIMULATED?: string;
   /** "basic" (free) or "plus": decides which quote feeds are requested. */
   ALPACA_DATA_PLAN?: string;
   LOGIN_LIMITER?: RateLimit;

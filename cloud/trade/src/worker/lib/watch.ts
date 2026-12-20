@@ -1,5 +1,6 @@
 import type { Env } from "../types";
 import { emailOn, emailProblem, sendEmail, type Mail } from "./email";
+import { deleteOldSessions } from "./auth";
 import { isForecastTime, runForecasts } from "./forecast";
 import { collectNews } from "./news";
 import { runReviews } from "./review";
@@ -29,6 +30,7 @@ export async function runWatch(env: Env, scheduledAt: Date): Promise<void> {
     }
   };
   await step("watch", /^$/, () => watchBots(env, scheduledAt));
+  await step("session_cleanup", /^$/, () => deleteOldSessions(env.DB, Math.floor(Date.now() / 1000)));
   await step("scorecard", /^(not|nothing)/, () => recordDay(env, scheduledAt));
   if (isReviewTime(scheduledAt)) await step("reviews", /^$/, () => runReviews(env, scheduledAt));
   await step("stock_list", /^nothing/, () => ensureStockList(env, now));
@@ -96,7 +98,7 @@ export async function watchBots(env: Env, scheduledAt: Date): Promise<void> {
   }
 }
 
-function readable(unix: number): string {
+export function readable(unix: number): string {
   const text = new Date(unix * 1000).toLocaleString("en-US", {
     timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
   });

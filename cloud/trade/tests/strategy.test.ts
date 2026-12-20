@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/worker/app";
-import { getConfig, getScorecard, runTick, sellOut, startBot, stopBot } from "../src/worker/lib/bot";
+import { getConfig, getScorecard, keepStocks, runAllBots, runTick, sellOut, startBot, stopBot } from "../src/worker/lib/bot";
 import { createBroker, type Quote } from "../src/worker/lib/broker";
 import { MockBroker } from "../src/worker/lib/mock";
 import { nextDrawdown, recordDay } from "../src/worker/lib/scorecard";
@@ -90,7 +90,7 @@ describe("running it on the simulated broker", () => {
   const holdings = async (at: Date) => (await createBroker(env, USER, at)).getPositions();
 
   beforeEach(async () => {
-    env = { DB: testDb(), APP_ID: "trade", SESSION_TTL_SECONDS: "3600" } as Env;
+    env = { DB: testDb(), APP_ID: "trade", SESSION_TTL_SECONDS: "3600", ALLOW_SIMULATED: "true" } as Env;
     vi.useFakeTimers({ now: utc(FIRST, "14:00"), toFake: ["Date"] });
     await ensureStockList(env, utc(FIRST, "14:00"));
     expect(await startBot(env, USER, utc(FIRST, "14:00"), false)).toEqual({ ok: true });
@@ -240,14 +240,20 @@ describe("running it on the simulated broker", () => {
     const start = (await getConfig(env.DB, USER)).run_start_spy!;
     await recordDay(env, utc("2026-12-02", "21:37"), prices(start / 100, 1.1));
     const last = async () => (await all("SELECT day, spy_pct, list_pct FROM strategy_days ORDER BY day")).at(-1);
-    expect((await last()).list_pct).toBeCloseTo(10, 8);
+    const [first] = await all("SELECT list_pct FROM strategy_days");
+    expect(first.list_pct).not.toBe(0); // from the price when planned to that day's close
+    expect((await last()).list_pct).toBeCloseTo(((1 + first.list_pct / 100) * 1.1 - 1) * 100, 8);
     expect((await last()).spy_pct).toBeCloseTo(0, 8);
 
     vi.setSystemTime(utc("2027-01-04", "14:00"));
     await ensureStockList(env, utc("2027-01-04", "14:00"));
     await runTick(env, USER, utc("2027-01-04", "15:00"));
-    await recordDay(env, utc("2027-01-05", "21:37"), prices(start / 100 * 1.02, 1.1));
-    expect((await last()).list_pct).toBeCloseTo(21, 8); // 10% on top of 10%
+    // The new list is measured from the last day on record, so nothing in between is lost.
+    const asked: string[] = [];
+    const january = prices((start / 100) * 1.02, 1.1);
+    await recordDay(env, utc("2027-01-05", "21:37"), { ...january, getCloses: async (s: string[], from: string, to: string) => { asked.push(from); return january.getCloses(s, from, to); } });
+    expect(asked).toEqual(["2026-12-02"]);
+    expect((await last()).list_pct).toBeCloseTo(((1 + first.list_pct / 100) * 1.1 * 1.1 - 1) * 100, 8);
     expect((await last()).spy_pct).toBeCloseTo(2, 8);
   });
 
@@ -289,16 +295,133 @@ describe("running it on the simulated broker", () => {
     expect(await startBot(env, USER, utc("2026-12-03", "15:00"), true)).toEqual({ ok: true });
   });
 
-  it("can change its mind while selling everything", async () => {
+  it("keeps selling after Stop and Start, and buys back only when asked to keep the stocks", async () => {
     await tradingDay(FIRST);
     const before = (await holdings(utc(FIRST, "21:00"))).length;
+    expect(await keepStocks(env, USER, utc(FIRST, "21:00"))).toMatchObject({ ok: false });
     await sellOut(env, USER, utc("2026-12-02", "14:30"));
     await runTick(env, USER, utc("2026-12-02", "15:00"));
     await stopBot(env, USER, utc("2026-12-02", "15:01"));
-    expect((await holdings(utc("2026-12-02", "15:02"))).length).toBeLessThan(before);
+    const partWay = (await holdings(utc("2026-12-02", "15:02"))).length;
+    expect(partWay).toBeLessThan(before);
+    expect(partWay).toBeGreaterThan(0);
     expect(await startBot(env, USER, utc("2026-12-02", "15:05"), false)).toEqual({ ok: true });
-    await tradingDay("2026-12-02", "15:05");
+    expect(await getConfig(env.DB, USER)).toMatchObject({ enabled: 1, selling_out: 1 });
+
+    expect(await keepStocks(env, USER, utc("2026-12-02", "15:06"))).toEqual({ ok: true });
+    await tradingDay("2026-12-02", "15:10");
     expect((await holdings(utc("2026-12-02", "21:00"))).length).toBe(before);
+    expect((await getConfig(env.DB, USER)).enabled).toBe(1);
+
+    await sellOut(env, USER, utc("2026-12-03", "14:30"));
+    await runTick(env, USER, utc("2026-12-03", "15:00"));
+    await stopBot(env, USER, utc("2026-12-03", "15:01"));
+    await startBot(env, USER, utc("2026-12-03", "15:05"), false);
+    await tradingDay("2026-12-03", "15:05");
+    expect(await holdings(utc("2026-12-03", "21:00"))).toEqual([]);
+    expect((await getConfig(env.DB, USER)).enabled).toBe(0);
+  });
+
+  it("does not let a run of the earlier strategy trade", async () => {
+    await tradingDay(FIRST);
+    await env.DB.prepare("UPDATE trade_bot_config SET run_capital = NULL, run_risk = NULL").run();
+    const before = (await all("SELECT id FROM trade_orders")).length;
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    vi.setSystemTime(utc("2027-01-04", "14:00"));
+    await ensureStockList(env, utc("2027-01-04", "14:00"));
+    await runAllBots(env, utc("2027-01-04", "15:00"));
+    expect((await runTick(env, USER, utc("2027-01-04", "15:00"))).note).toBe("no run");
+    expect(await all("SELECT id FROM trade_orders")).toHaveLength(before);
+  });
+
+  it("drops an unfinished plan when the next month begins", async () => {
+    await runTick(env, USER, utc(FIRST, "15:00"));
+    await stopBot(env, USER, utc(FIRST, "15:01"));
+    vi.setSystemTime(utc("2027-01-04", "14:00"));
+    await ensureStockList(env, utc("2027-01-04", "14:00"));
+    await startBot(env, USER, utc("2027-01-04", "14:30"), false);
+    await tradingDay("2027-01-04");
+    expect(await all("SELECT as_of, status, note FROM strategy_changes ORDER BY as_of")).toEqual([
+      { as_of: "2026-11", status: "done", note: "Not finished before the next change" },
+      { as_of: "2026-12", status: "done", note: null },
+    ]);
+  });
+
+  it("does not count orders cancelled by Stop as failed tries", async () => {
+    const real = MockBroker.prototype.placeOrder;
+    let unlucky = "";
+    const spy = vi.spyOn(MockBroker.prototype, "placeOrder").mockImplementation(async function (this: MockBroker, o) {
+      unlucky ||= o.symbol;
+      if (o.symbol !== unlucky) return real.call(this, o);
+      return { broker: "mock", broker_order_id: "x", status: "cancelled", filled_quantity: 0, filled_price: null };
+    });
+    for (let i = 0; i < 7; i++) {
+      await runTick(env, USER, utc(FIRST, `15:${String(i * 8).padStart(2, "0")}`));
+      await stopBot(env, USER, utc(FIRST, `15:${String(i * 8 + 1).padStart(2, "0")}`));
+      await startBot(env, USER, utc(FIRST, `15:${String(i * 8 + 2).padStart(2, "0")}`), false);
+    }
+    expect((await all(`SELECT id FROM trade_orders WHERE symbol = '${unlucky}'`)).length).toBeGreaterThan(5);
+    spy.mockImplementation(real);
+    await tradingDay(FIRST, "16:00");
+    expect((await all("SELECT status, note FROM strategy_changes"))[0]).toEqual({ status: "done", note: null });
+  });
+
+  it("refuses an oversized order or an endless stream, even when the plan asks for them, but never a sale", async () => {
+    await runTick(env, USER, utc(FIRST, "15:00"));
+    const [{ plan_json }] = await all("SELECT plan_json FROM strategy_changes");
+    const plan = JSON.parse(plan_json) as PlanLine[];
+    const late = plan.filter((l) => l.action === "buy").at(-1)!;
+    late.quantity *= 100; // as if the strategy had a bug
+    await env.DB.prepare("UPDATE strategy_changes SET plan_json = ?").bind(JSON.stringify(plan)).run();
+    await tradingDay(FIRST, "15:05");
+    expect((await all("SELECT note FROM strategy_changes"))[0].note).toBe(`1 not finished. ${late.symbol}: over the limit for one stock`);
+    expect((await holdings(utc(FIRST, "21:00"))).map((p) => p.symbol)).not.toContain(late.symbol);
+
+    // 250 purchases already today: nothing more is bought, and everything can still be sold.
+    for (let i = 0; i < 250; i++) {
+      await env.DB.prepare(
+        `INSERT INTO trade_orders (id, user_id, symbol, side, order_type, quantity, status, broker, source, created_at, updated_at)
+         VALUES (?, ?, 'ZZZ', 'buy', 'limit', 1, 'cancelled', 'mock', 'bot', ?, 0)`,
+      ).bind(`x${i}`, USER, utc("2026-12-02", "14:00").getTime() / 1000).run();
+    }
+    await sellOut(env, USER, utc("2026-12-02", "14:30"));
+    await tradingDay("2026-12-02");
+    expect(await holdings(utc("2026-12-02", "21:00"))).toEqual([]);
+    await startBot(env, USER, utc("2026-12-02", "21:30"), true);
+    await env.DB.prepare("UPDATE trade_orders SET created_at = ? WHERE symbol = 'ZZZ'").bind(utc("2026-12-03", "14:00").getTime() / 1000).run();
+    const before = (await all("SELECT id FROM trade_orders")).length;
+    await tradingDay("2026-12-03");
+    expect(await all("SELECT id FROM trade_orders")).toHaveLength(before);
+  });
+
+  it("treats an old price as no price", async () => {
+    const real = MockBroker.prototype.getQuotes;
+    vi.spyOn(MockBroker.prototype, "getQuotes").mockImplementation(async function (this: MockBroker, symbols) {
+      const q = await real.call(this, symbols);
+      for (const s of symbols) if (s !== "SPY") q[s] = { ...q[s]!, at: q[s]!.at - 2 * 3600_000 };
+      return q;
+    });
+    // Planning waits for prices until noon in New York, so a short gap does not cost a stock its month.
+    expect((await runTick(env, USER, utc(FIRST, "16:55"))).note).toMatch(/^waiting for a price for/);
+    expect(await all("SELECT id FROM strategy_changes")).toHaveLength(0);
+    await runTick(env, USER, utc(FIRST, "17:00"));
+    expect(await all("SELECT id FROM trade_orders")).toHaveLength(0);
+    expect((await all("SELECT reason FROM trade_decisions WHERE reason LIKE '%no price to trade at%'")).length).toBeGreaterThan(50);
+  });
+
+  it("can try again to sell what could not be sold, and only for the person whose run it is", async () => {
+    await tradingDay(FIRST);
+    const spy = vi.spyOn(MockBroker.prototype, "placeOrder").mockImplementation(async () => (
+      { broker: "mock", broker_order_id: "", status: "rejected", filled_quantity: 0, filled_price: null, message: "halted" }));
+    expect(await sellOut(env, "user_noaccess_001", utc("2026-12-02", "14:30"))).toMatchObject({ ok: false, error: expect.stringMatching(/Another user/) });
+    await sellOut(env, USER, utc("2026-12-02", "14:30"));
+    await tradingDay("2026-12-02");
+    expect((await getConfig(env.DB, USER)).enabled).toBe(0);
+    expect((await holdings(utc("2026-12-02", "21:00"))).length).toBeGreaterThan(0);
+    spy.mockRestore();
+    expect(await sellOut(env, USER, utc("2026-12-03", "14:30"))).toEqual({ ok: true });
+    await tradingDay("2026-12-03");
+    expect(await holdings(utc("2026-12-03", "21:00"))).toEqual([]);
   });
 
   it("starts a new run only with an empty account, using the profile at that moment", async () => {
@@ -322,12 +445,12 @@ describe("running it on the simulated broker", () => {
 
   it("serves the page, and stops two people trading one account", async () => {
     const login = await createApp().request("/api/auth/login", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "trader@example.com", password: "password123" }),
+      method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ email: "trader@example.com", password: "password123" }),
     }, env);
     const Cookie = login.headers.get("Set-Cookie")!.split(";")[0]!;
     const status: any = await (await createApp().request("/api/bot/status", { headers: { Cookie } }, env)).json();
     expect(status).toMatchObject({ broker: "mock", config: { enabled: 1 }, scorecard: { risk: "moderate", value: 100_000, last_day: null } });
-    const put = (body: object) => createApp().request("/api/profile", { method: "PUT", headers: { Cookie, "Content-Type": "application/json" }, body: JSON.stringify(body) }, env);
+    const put = (body: object) => createApp().request("/api/profile", { method: "PUT", headers: { Cookie, "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify(body) }, env);
     expect((await put({ max_position_pct: 10 })).status).toBe(400);
     expect((await put({ portfolio_value: 5 })).status).toBe(400);
     expect((await put({ risk_tolerance: "aggressive", max_position_pct: 0.05, portfolio_value: 50_000 })).status).toBe(200);

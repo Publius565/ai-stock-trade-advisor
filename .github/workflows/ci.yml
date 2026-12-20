@@ -26,8 +26,13 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: cloud/trade/package-lock.json
-      - run: npm ci
+      # npm's own checks trust the lockfile, so a swapped address in it would pass them.
+      - name: Packages come only from the npm registry
+        run: |
+          node -e 'const bad=Object.entries(require("./package-lock.json").packages).filter(([k,v])=>k&&!v.inBundle&&!(String(v.resolved).startsWith("https://registry.npmjs.org/")&&v.integrity));if(bad.length){console.error("Not from the npm registry, or no integrity hash:",bad.map(b=>b[0]));process.exit(1)}'
+      - run: npm ci --ignore-scripts
       - run: npm audit --audit-level=high
+      - run: npm audit signatures
       - run: npm run check
       - run: npm run build:web
 

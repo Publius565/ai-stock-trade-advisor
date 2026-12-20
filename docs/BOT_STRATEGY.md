@@ -29,9 +29,11 @@ The profile also sets the most in one stock and the amount to invest.
 
 ## Orders
 
-Limit orders in regular hours, up to 1% past the latest price, so they fill at the market price but never at a wild one. On Alpaca's free plan that price is 15 minutes old. An order still open after 8 minutes is cancelled and tried again, up to 5 times. When the gap between buying and selling prices is more than 1%, the bot waits up to two hours for a better one. After that it sells anyway, but does not buy.
+Limit orders in regular hours, up to 1% past the latest price, so they fill at the market price but never at a wild one. On Alpaca's free plan that price is 15 minutes old. An order still open after 8 minutes is cancelled and tried again, up to 5 times. When the gap between buying and selling prices is more than 1%, the bot waits up to two hours for a better one. After that it sells anyway, but does not buy. If a wanted stock has no price at 10 AM, the whole plan waits for one until noon.
 
-**Stop trading now** blocks new orders and cancels open ones, but keeps the stocks. **Sell everything** ends the run.
+Two limits are checked on every purchase, apart from the strategy: the profile's most in one stock (with 5% room for price moves), and 250 purchases a day. Sales are never blocked by them.
+
+**Stop trading now** blocks new orders and cancels open ones, but keeps the stocks. **Sell everything** ends the run, and carries on after a stop until everything is sold or you choose to keep the stocks.
 
 Do not trade by hand in the same account during a run: the account's value is the scorecard.
 

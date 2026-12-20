@@ -72,9 +72,11 @@ export type PlanLine = {
   /** Shares to end up with. */
   quantity: number;
   reason: string;
-  /** The price it was planned at. */
+  /** The price when it was planned, bought or not. */
   price?: number;
 };
+
+const middle = (q: Quote | undefined) => (q ? (q.bid + q.ask) / 2 : undefined);
 
 /** Turns target shares of the portfolio into share counts, one line for every stock considered. */
 export function makePlan(p: {
@@ -92,17 +94,17 @@ export function makePlan(p: {
     const quote = p.quotes[symbol];
     if (!target) {
       const reason = known.has(symbol) ? "below its 200-day average, and not among the strongest" : "no longer on the list";
-      lines.push({ symbol, quantity: 0, reason, action: held > 0 ? "sell" : "skip" });
+      lines.push({ symbol, quantity: 0, price: middle(quote), reason, action: held > 0 ? "sell" : "skip" });
       continue;
     }
     const keep = (why: string): PlanLine => ({
-      symbol, quantity: held, action: held > 0 ? "hold" : "skip", reason: `${target.reason}; ${why}`,
+      symbol, quantity: held, price: middle(quote), action: held > 0 ? "hold" : "skip", reason: `${target.reason}; ${why}`,
     });
     if (!quote) {
       lines.push(keep("no price to trade at"));
       continue;
     }
-    const price = (quote.bid + quote.ask) / 2;
+    const price = middle(quote)!;
     const wanted = target.weight * p.value;
     const gap = wanted - held * price;
     if (held > 0 && Math.abs(gap) < Math.max(RULES.minTradeUsd, wanted * RULES.minTradeShare)) {

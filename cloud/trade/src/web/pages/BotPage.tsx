@@ -53,10 +53,21 @@ export function BotPage() {
     setBusy(false);
   };
 
-  if (!status) return <p className={error ? "error" : "muted"}>{error ?? "Loading…"}</p>;
+  if (!status) {
+    if (!error) return <p className="muted">Loading…</p>;
+    // Stopping must not depend on the rest of the page.
+    return (
+      <div className="panel">
+        <p className="error" role="alert">{error}</p>
+        <button type="button" className="danger" disabled={busy} onClick={() => void act(api.stopBot)}>
+          Stop trading now
+        </button>
+      </div>
+    );
+  }
   const { config, scorecard: card, profile } = status;
   const running = config.enabled === 1;
-  const selling = running && config.selling_out === 1;
+  const selling = config.selling_out === 1;
   const next = MIX[profile.risk_tolerance];
 
   return (
@@ -70,12 +81,13 @@ export function BotPage() {
           Simulated broker: prices are invented, so these results mean nothing. Add Alpaca paper keys to use real prices.
         </p>
       )}
+      {status.setup_problem && <p className="error" role="alert">{status.setup_problem}</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {config.last_error && <p className="error" role="alert">Last check failed: {config.last_error}</p>}
 
       <div className="panel">
         <div className="stat-row">
-          <Stat label="Status" value={selling ? "Selling everything" : running ? "Running" : "Stopped"} tone={running ? "gain" : undefined} />
+          <Stat label="Status" value={!running ? "Stopped" : selling ? "Selling everything" : "Running"} tone={running ? "gain" : undefined} />
           <Stat label="Last check" value={when(config.last_tick_at)} />
           {card?.change && (
             <Stat
@@ -93,7 +105,7 @@ export function BotPage() {
           ) : (
             <>
               <button type="button" disabled={busy} onClick={() => void act(() => api.startBot(false))}>
-                {card ? "Resume run" : "Start"}
+                {selling ? "Carry on selling" : card ? "Resume run" : "Start"}
               </button>
               {card && (
                 <button type="button" className="secondary" disabled={busy} onClick={() => void act(() => api.startBot(true))}>
@@ -101,6 +113,11 @@ export function BotPage() {
                 </button>
               )}
             </>
+          )}
+          {selling && (
+            <button type="button" className="secondary" disabled={busy} onClick={() => void act(api.keepStocks)}>
+              Keep the stocks and continue the run
+            </button>
           )}
           {card && !selling && (
             <button

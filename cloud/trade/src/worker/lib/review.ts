@@ -18,6 +18,8 @@ const TIMEOUT_MS = 180_000;
 const PENDING_SECONDS = 10 * 60;
 const LONGEST_PERIOD_SECONDS = 7 * 86400;
 const EMAIL_RETRY_SECONDS = 12 * 3600;
+/** 4 PM Eastern Time. */
+const CLOSE_MINUTES = 16 * 60;
 
 export type Review = {
   headline: string;
@@ -297,7 +299,7 @@ async function collectFacts(env: Env, config: BotConfig, broker: string, period:
     trades: {
       bought: side("buy") ?? "none",
       sold: side("sell") ?? "none",
-      refused_orders: refused.results.map((r) => ({ ...r, message: r.message?.slice(0, 160) })),
+      refused_orders: refused.results.map((r) => ({ ...r, message: r.message && withoutIds(r.message) })),
     },
     latest_monthly_change: card.change,
     run_so_far: {
@@ -334,6 +336,9 @@ async function movers(env: Env, userId: string, from: string | undefined, to: st
     hurt_most: moves.filter((m) => m.dollars < 0).slice(-5).reverse(),
   };
 }
+
+/** The broker's words, without anything that could be an account or order number. */
+const withoutIds = (s: string) => s.replace(/[0-9a-f-]{8,}/gi, "[number]").slice(0, 160);
 
 const round = (v: number) => Math.round(v * 100) / 100;
 
@@ -385,9 +390,11 @@ export function reviewMail(row: Omit<StoredReview, "id">): Mail {
   const r = JSON.parse(row.review_json) as Review;
   const simulated = row.broker === "mock";
   const result = `${sign(f.net_change)}${usd(f.net_change)}`;
-  const since = easternTime(new Date(row.period_start * 1000)).date;
+  const start = easternTime(new Date(row.period_start * 1000));
   // After a missed review the figures cover more than one day, so do not say "today".
-  const span = weekdaysAfter(since, row.trade_date) > 1 ? `since ${shortDate(since)}` : "today";
+  // A period normally starts after a close. One that starts earlier, with a new run, covers that day too.
+  const first = start.minutes < CLOSE_MINUTES ? start.date : addDays(start.date, 1);
+  const span = weekdays(first, row.trade_date) > 1 ? `since ${shortDate(start.date)}` : "today";
   return {
     subject: `${result} ${span} · Agent Green, ${shortDate(row.trade_date)}${simulated ? " (simulated)" : ""}`,
     tone: "good",
@@ -422,9 +429,10 @@ function shortDate(date: string, weekday = false): string {
   });
 }
 
-function weekdaysAfter(from: string, to: string): number {
+/** Counts both ends. */
+function weekdays(from: string, to: string): number {
   let n = 0;
-  for (let d = addDays(from, 1); d <= to; d = addDays(d, 1)) {
+  for (let d = from; d <= to; d = addDays(d, 1)) {
     if (![0, 6].includes(new Date(`${d}T12:00:00Z`).getUTCDay())) n++;
   }
   return n;

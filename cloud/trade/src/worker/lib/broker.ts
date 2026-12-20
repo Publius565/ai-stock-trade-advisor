@@ -88,14 +88,18 @@ export function assertPaperOnly(env: Pick<Env, "ALPACA_BASE_URL">): void {
 }
 
 /**
- * Which broker the keys select. Half a key pair is a mistake, not a request for the
- * simulated broker, whose prices are invented.
+ * Which broker the keys select. The simulated broker, whose prices are invented, has to be
+ * asked for. Missing keys, or half a pair, are a mistake and stop everything.
  */
-export function brokerName(env: Pick<Env, "ALPACA_API_KEY" | "ALPACA_SECRET_KEY">): "alpaca" | "mock" {
+export function brokerName(env: Pick<Env, "ALPACA_API_KEY" | "ALPACA_SECRET_KEY" | "ALLOW_SIMULATED">): "alpaca" | "mock" {
   if (!env.ALPACA_API_KEY !== !env.ALPACA_SECRET_KEY) {
     throw new Error("Set both ALPACA_API_KEY and ALPACA_SECRET_KEY, or neither");
   }
-  return env.ALPACA_API_KEY ? "alpaca" : "mock";
+  if (env.ALPACA_API_KEY) return "alpaca";
+  if (env.ALLOW_SIMULATED !== "true") {
+    throw new Error("No Alpaca keys are set. For invented prices on this computer, set ALLOW_SIMULATED=true in .dev.vars");
+  }
+  return "mock";
 }
 
 export async function createBroker(

@@ -45,7 +45,7 @@ export async function askClaude(
   // Loaded here so the bot's own checks never spend time on it.
   const { default: Anthropic } = await import("@anthropic-ai/sdk");
   // No automatic retries: each could be billed, and only one call was set aside for.
-  const client = new Anthropic({ apiKey, maxRetries: 0, timeout: q.timeoutMs });
+  const client = new Anthropic({ apiKey, maxRetries: 0, timeout: q.timeoutMs, fetchOptions: { redirect: "manual" } });
   let message;
   try {
     message = await client.messages.create({

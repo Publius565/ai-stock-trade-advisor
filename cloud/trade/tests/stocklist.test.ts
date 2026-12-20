@@ -6,7 +6,7 @@ import { ensureStockList, getResearch, isFund, lastFullMonth, latestStockList, r
 import type { Env } from "../src/worker/types";
 import { testDb } from "./d1";
 
-const env = () => ({ DB: testDb(), APP_ID: "trade", SESSION_TTL_SECONDS: "3600" }) as Env;
+const env = () => ({ DB: testDb(), APP_ID: "trade", SESSION_TTL_SECONDS: "3600", ALLOW_SIMULATED: "true" }) as Env;
 const NOW = new Date("2026-12-21T15:00:00Z");
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
