@@ -116,8 +116,8 @@ The bot stays off until someone presses Start on the Bot page.
 The second sign-in step. Do it in this order, because the two settings close the app to anyone without a Cloudflare token.
 
 1. Deploy this version.
-2. In the Cloudflare dashboard, open the `trade-advisor` Worker, then **Access**, and protect **all traffic**. In the policy, allow only your own email address, and require multi-factor authentication.
-3. Open the app in a private window. Cloudflare should ask you to sign in before the app's own page appears.
+2. In the Cloudflare dashboard, open the `trade-advisor` Worker, then **Security**, **Enable access**, and protect **all traffic**. In the policy, allow only your own email address, and require multi-factor authentication. Register your authenticator first, at `https://<team>.cloudflareaccess.com/AddMfaDevice`, or you lock yourself out.
+3. Wait a minute, then open the app in a private window. Cloudflare should ask you to sign in before the app's own page appears.
 4. Copy the **Application Audience (AUD) Tag** from the application's settings in Zero Trust.
 5. `npx wrangler secret put ACCESS_AUD`, then the same for `ACCESS_TEAM_DOMAIN` with `https://<team>.cloudflareaccess.com`. With only one of them set, the app stays closed.
 6. Reload the app, sign in, and check that the Bot page loads. Keep the terminal open until it does.
