@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/worker/app";
 import { AlpacaBroker } from "../src/worker/lib/alpaca";
 import { getConfig, getScorecard, parseSettings, runTick, saveSettings, startBot, stopBot } from "../src/worker/lib/bot";
-import { assertPaperOnly, createBroker, type Quote } from "../src/worker/lib/broker";
+import { assertPaperOnly, brokerName, createBroker, type Quote } from "../src/worker/lib/broker";
 import { MockBroker } from "../src/worker/lib/mock";
 import { orderProblem, roundPrice, submitOrder, syncOrders } from "../src/worker/lib/orders";
-import { maxDrawdown, scoreFills, type FillRow } from "../src/worker/lib/scorecard";
+import { nextDrawdown, scoreFills, type Drawdown, type FillRow } from "../src/worker/lib/scorecard";
 import { classifySession, type CalendarDay } from "../src/worker/lib/session";
 import { evaluate, type StrategyInput } from "../src/worker/lib/strategy";
 import type { Env } from "../src/worker/types";
@@ -39,6 +39,16 @@ describe("paper-only guard", () => {
   it("blocks every API route, including health", async () => {
     const res = await createApp().request("/api/health", {}, makeEnv({ ALPACA_BASE_URL: "https://api.alpaca.markets" }));
     expect(res.status).toBe(500);
+  });
+});
+
+describe("broker choice", () => {
+  it("never falls back to invented prices when only one key is set", async () => {
+    expect(brokerName({})).toBe("mock");
+    expect(brokerName({ ALPACA_API_KEY: "k", ALPACA_SECRET_KEY: "s" })).toBe("alpaca");
+    for (const half of [{ ALPACA_API_KEY: "k" }, { ALPACA_SECRET_KEY: "s" }, { ALPACA_API_KEY: "k", ALPACA_SECRET_KEY: "" }]) {
+      await expect(createBroker(makeEnv(half), USER)).rejects.toThrow(/Set both/);
+    }
   });
 });
 
@@ -159,8 +169,10 @@ describe("scorecard", () => {
     expect(total.gross_pnl).toBeCloseTo(-12);
   });
   it("measures the largest drawdown", () => {
-    expect(maxDrawdown([5, 10, -2, 4, 20, 15])).toBe(12);
-    expect(maxDrawdown([-3, -1])).toBe(3);
+    const run = (pnl: number[]) =>
+      pnl.reduce<Drawdown | null>((d, v) => nextDrawdown(d, v), null)!.max_drawdown;
+    expect(run([5, 10, -2, 4, 20, 15])).toBe(12);
+    expect(run([-3, -1])).toBe(3);
   });
 });
 
@@ -275,12 +287,41 @@ describe("the loop, on the simulated broker", () => {
     // The stored trades must explain the account's own balance.
     const account = await (await createBroker(env, USER, new Date(start.getTime() + (24 * 12 - 1) * 300_000))).getAccount();
     expect(account.equity! - 100_000).toBeCloseTo(card.total.gross_pnl, 0);
+
+    // The running drawdown must equal one worked out from the full history.
+    const history = await env.DB.prepare("SELECT net_pnl FROM trade_bot_equity ORDER BY at").all<{ net_pnl: number }>();
+    let peak = 0;
+    let worst = 0;
+    for (const { net_pnl } of history.results) {
+      peak = Math.max(peak, net_pnl);
+      worst = Math.max(worst, peak - net_pnl);
+    }
+    expect(worst).toBeGreaterThan(0);
+    expect(card.max_drawdown).toBeCloseTo(worst);
   });
 
   it("holds no positions over the weekend", async () => {
     await runFor(env, start, 5 * 24 + 12);
     expect(await count(env, "SELECT COUNT(*) AS n FROM trade_orders")).toBeGreaterThan(4);
     expect(await count(env, "SELECT COUNT(*) AS n FROM trade_positions")).toBe(0);
+  }, 30_000); // five days of checks: slow on CI machines
+
+  it("never reads the whole decision or equity history", async () => {
+    const seen: string[] = [];
+    const db = env.DB;
+    const spied = { ...env, DB: { prepare: (sql: string) => { seen.push(sql); return db.prepare(sql); }, batch: db.batch } as unknown as D1Database };
+    await runFor(spied, start, 4);
+    await getScorecard(spied.DB, await getConfig(spied.DB, USER));
+    const reads = seen.filter((sql) => /^\s*SELECT[\s\S]*FROM trade_(decisions|bot_equity)/.test(sql));
+    expect(reads.some((sql) => /SELECT mid FROM trade_decisions/.test(sql))).toBe(true);
+    for (const sql of reads) {
+      // Either stops at the newest rows, or is the two-hour average.
+      if (!/AVG\(mid\)/.test(sql)) expect(sql).toMatch(/ORDER BY (at|decided_at) (ASC|DESC)\s+LIMIT 1/);
+      const plan = await db.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...Array((sql.match(/\?/g) ?? []).length).fill(1)).all<{ detail: string }>();
+      const detail = plan.results.map((r) => r.detail).join("; ");
+      expect(detail).toMatch(/SEARCH .* USING .*INDEX/);
+      if (!/AVG\(mid\)/.test(sql)) expect(detail).not.toMatch(/TEMP B-TREE/);
+    }
   });
 
   it("stops at the daily order limit and still has orders left to exit", async () => {

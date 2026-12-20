@@ -1,7 +1,7 @@
 import type { Env } from "../types";
 import { createBroker, type Broker } from "./broker";
 import { orderProblem, roundPrice, submitOrder, syncOrders, syncPositions } from "./orders";
-import { maxDrawdown, scoreFills, type FillRow } from "./scorecard";
+import { nextDrawdown, scoreFills, type FillRow } from "./scorecard";
 import { addDays, classifySession, easternTime, type SessionInfo } from "./session";
 import { evaluate, RULES, type Signal } from "./strategy";
 
@@ -258,18 +258,26 @@ async function tick(env: Env, userId: string, now: Date, nowSec: number): Promis
   await db.batch(log);
 
   if (sent) await syncPositions(db, broker, userId, nowSec);
-  const after = scoreFills(
-    sent ? await loadFills(db, userId, broker.name, runStart) : fills,
-    await loadMarks(db, userId, broker.name, runStart),
-  );
+  const latestFills = sent ? await loadFills(db, userId, broker.name, runStart) : fills;
+  const after = await scoreRun(db, userId, broker.name, runStart, latestFills);
+  const previous = await db
+    .prepare(
+      `SELECT peak_pnl, max_drawdown FROM trade_bot_equity
+       WHERE user_id = ? AND broker = ? AND at >= ? AND at < ? ORDER BY at DESC LIMIT 1`,
+    )
+    .bind(userId, broker.name, runStart, nowSec)
+    .first<{ peak_pnl: number; max_drawdown: number }>();
+  const { peak_pnl, max_drawdown } = nextDrawdown(previous, after.total.net_pnl);
   await db
     .prepare(
-      `INSERT OR REPLACE INTO trade_bot_equity (user_id, broker, at, session, net_pnl, benchmark_price)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO trade_bot_equity
+         (user_id, broker, at, session, net_pnl, benchmark_price, peak_pnl, max_drawdown)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       userId, broker.name, nowSec, info.session, after.total.net_pnl,
       evaluated.find((e) => e.symbol === BENCHMARK)?.signal.mid ?? null,
+      peak_pnl, max_drawdown,
     )
     .run();
 
@@ -348,49 +356,68 @@ async function loadAverages(
   return Object.fromEntries(rows.results.map((r) => [r.symbol, r]));
 }
 
-/** Last usable mid price per symbol, for valuing open positions. */
-async function loadMarks(db: D1Database, userId: string, broker: string, since: number): Promise<Record<string, number>> {
-  // SQLite returns mid from the same row as MAX(decided_at).
-  const rows = await db
-    .prepare(
-      `SELECT symbol, mid, MAX(decided_at) FROM trade_decisions
-       WHERE user_id = ? AND broker = ? AND decided_at >= ? AND mid IS NOT NULL
-       GROUP BY symbol`,
-    )
-    .bind(userId, broker, since)
-    .all<{ symbol: string; mid: number }>();
-  return Object.fromEntries(rows.results.map((r) => [r.symbol, r.mid]));
+/**
+ * Scores the run with open positions at their last usable mid price. Looks up only
+ * the symbols held: reading the whole log on every tick would pass D1's free daily
+ * read limit in the second week of a run.
+ */
+async function scoreRun(db: D1Database, userId: string, broker: string, since: number, fills: FillRow[]) {
+  const held = [...new Set(scoreFills(fills, {}).openLots.map((l) => l.symbol))];
+  const marks: Record<string, number> = {};
+  await Promise.all(
+    held.map(async (symbol) => {
+      const row = await db
+        .prepare(
+          `SELECT mid FROM trade_decisions
+           WHERE user_id = ? AND broker = ? AND decided_at >= ? AND symbol = ? AND mid IS NOT NULL
+           ORDER BY decided_at DESC LIMIT 1`,
+        )
+        .bind(userId, broker, since, symbol)
+        .first<{ mid: number }>();
+      if (row) marks[symbol] = row.mid;
+    }),
+  );
+  return scoreFills(fills, marks);
 }
 
 export async function getScorecard(db: D1Database, config: BotConfig) {
   if (!config.run_broker || config.run_started_at == null) return null;
   const args = [config.user_id, config.run_broker, config.run_started_at] as const;
-  const [fills, marks, equity] = await Promise.all([
-    loadFills(db, ...args),
-    loadMarks(db, ...args),
+  const benchmark = (order: "ASC" | "DESC") =>
     db
       .prepare(
-        `SELECT at, net_pnl, benchmark_price FROM trade_bot_equity
-         WHERE user_id = ? AND broker = ? AND at >= ? ORDER BY at`,
+        `SELECT benchmark_price AS price FROM trade_bot_equity
+         WHERE user_id = ? AND broker = ? AND at >= ? AND benchmark_price IS NOT NULL
+         ORDER BY at ${order} LIMIT 1`,
       )
       .bind(...args)
-      .all<{ at: number; net_pnl: number; benchmark_price: number | null }>(),
+      .first<{ price: number }>();
+  const [fills, last, firstPrice, lastPrice] = await Promise.all([
+    loadFills(db, ...args),
+    db
+      .prepare(
+        `SELECT at, max_drawdown FROM trade_bot_equity
+         WHERE user_id = ? AND broker = ? AND at >= ? ORDER BY at DESC LIMIT 1`,
+      )
+      .bind(...args)
+      .first<{ at: number; max_drawdown: number }>(),
+    benchmark("ASC"),
+    benchmark("DESC"),
   ]);
-  const { sessions, total, openLots } = scoreFills(fills, marks);
+  const { sessions, total, openLots } = await scoreRun(db, ...args, fills);
   const capital = config.max_position_usd * config.max_open_positions;
-  const prices = equity.results.map((e) => e.benchmark_price).filter((p) => p != null);
   const netPct = (total.net_pnl / capital) * 100;
   return {
     started_at: config.run_started_at,
-    last_at: equity.results.at(-1)?.at ?? null,
+    last_at: last?.at ?? null,
     broker: config.run_broker,
     capital,
     fills: fills.length,
     open_positions: new Set(openLots.map((l) => l.symbol)).size,
     total,
     net_pct: netPct,
-    benchmark_pct: prices.length ? (prices.at(-1)! / prices[0]! - 1) * 100 : null,
-    max_drawdown: maxDrawdown(equity.results.map((e) => e.net_pnl)),
+    benchmark_pct: firstPrice && lastPrice ? (lastPrice.price / firstPrice.price - 1) * 100 : null,
+    max_drawdown: last?.max_drawdown ?? 0,
     sessions,
     pass_mark_pct: config.pass_mark_pct,
     passing: config.pass_mark_pct == null ? null : netPct >= config.pass_mark_pct,

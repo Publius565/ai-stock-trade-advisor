@@ -87,16 +87,27 @@ export function assertPaperOnly(env: Pick<Env, "ALPACA_BASE_URL">): void {
   }
 }
 
+/**
+ * Which broker the keys select. Half a key pair is a mistake, not a request for the
+ * simulated broker, whose prices are invented.
+ */
+export function brokerName(env: Pick<Env, "ALPACA_API_KEY" | "ALPACA_SECRET_KEY">): "alpaca" | "mock" {
+  if (!env.ALPACA_API_KEY !== !env.ALPACA_SECRET_KEY) {
+    throw new Error("Set both ALPACA_API_KEY and ALPACA_SECRET_KEY, or neither");
+  }
+  return env.ALPACA_API_KEY ? "alpaca" : "mock";
+}
+
 export async function createBroker(
   env: Env,
   userId: string,
   now: Date = new Date(),
 ): Promise<Broker> {
   assertPaperOnly(env);
-  if (env.ALPACA_API_KEY && env.ALPACA_SECRET_KEY) {
+  if (brokerName(env) === "alpaca") {
     return new AlpacaBroker(
-      env.ALPACA_API_KEY,
-      env.ALPACA_SECRET_KEY,
+      env.ALPACA_API_KEY!,
+      env.ALPACA_SECRET_KEY!,
       env.ALPACA_DATA_PLAN === "plus" ? "plus" : "basic",
     );
   }

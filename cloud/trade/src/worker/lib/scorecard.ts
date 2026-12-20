@@ -111,13 +111,10 @@ export function scoreFills(fills: FillRow[], marks: Record<string, number>) {
   };
 }
 
-/** Largest fall from a previous high, in dollars. The run starts at zero profit. */
-export function maxDrawdown(netPnl: number[]): number {
-  let peak = 0;
-  let worst = 0;
-  for (const v of netPnl) {
-    peak = Math.max(peak, v);
-    worst = Math.max(worst, peak - v);
-  }
-  return worst;
+export type Drawdown = { peak_pnl: number; max_drawdown: number };
+
+/** Largest fall from a previous high, in dollars, updated one check at a time. A run starts at zero profit. */
+export function nextDrawdown(previous: Drawdown | null, netPnl: number): Drawdown {
+  const peak_pnl = Math.max(previous?.peak_pnl ?? 0, netPnl);
+  return { peak_pnl, max_drawdown: Math.max(previous?.max_drawdown ?? 0, peak_pnl - netPnl) };
 }

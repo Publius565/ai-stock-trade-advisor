@@ -34,8 +34,16 @@ export function BotPage() {
   useEffect(() => {
     const load = () => void refresh().catch((e) => setError(e.message));
     load();
-    const timer = setInterval(load, REFRESH_MS);
-    return () => clearInterval(timer);
+    // A tab left open in the background should not use up the daily database reads.
+    const loadIfVisible = () => {
+      if (!document.hidden) load();
+    };
+    const timer = setInterval(loadIfVisible, REFRESH_MS);
+    document.addEventListener("visibilitychange", loadIfVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", loadIfVisible);
+    };
   }, [refresh]);
 
   const act = async (action: () => Promise<unknown>) => {

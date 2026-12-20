@@ -12,7 +12,7 @@ import {
   startBot,
   stopBot,
 } from "./lib/bot";
-import { assertPaperOnly, createBroker } from "./lib/broker";
+import { assertPaperOnly, brokerName, createBroker } from "./lib/broker";
 import { newId } from "./lib/crypto";
 import {
   orderProblem,
@@ -446,7 +446,7 @@ export function createApp() {
     ]);
     return c.json({
       config,
-      broker: c.env.ALPACA_API_KEY && c.env.ALPACA_SECRET_KEY ? "alpaca" : "mock",
+      broker: brokerName(c.env),
       scorecard,
       decisions: decisions.results,
     });
