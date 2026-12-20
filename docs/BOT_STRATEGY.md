@@ -1,58 +1,63 @@
-# Bot strategy v1: "dip and recover"
+# Bot strategy v2: momentum and trend
 
-Written down before the paper run starts. The numbers live in `cloud/trade/src/worker/lib/strategy.ts`; change both together, and start a new run when you do.
+Paper trading only. This is an experiment, not investment advice.
 
-This is an experiment to measure, not a strategy known to make money.
+The settings are in [strategy.ts](../cloud/trade/src/worker/lib/strategy.ts) and [stocklist.ts](../cloud/trade/src/worker/lib/stocklist.ts). Changing one makes the test below no longer apply: test again, update this page, and start a new run.
 
 ## Rule
 
-Every 5 minutes, for each symbol on the list, using the middle of the bid and ask:
+Once a month, on the first trading day, from 10 AM ET:
 
-- **Average:** the bot's own prices for that symbol over the last 2 hours. It needs at least 12 samples, so the first hour of a run only watches.
-- **Buy** when the price is 0.4% or more below the average, unless the spread is wider than 0.25%, or the bot sold that symbol in the last hour.
-- **Sell** when the position is up 0.4%, down 1.5%, has been held 8 hours, trading or usable quotes stop within 30 minutes (see Sessions), or the run is over.
-- Long only, whole shares, the same rule in every session.
+1. **List.** Take the 100 US stocks with the most dollars traded last month. Leave out funds (leveraged and inverse ones included) and stocks with less than a year of prices.
+2. **Momentum part.** Hold the 20 with the best return over the past year, leaving out the latest month, in equal amounts.
+3. **Trend part.** Hold 1/100 in each stock that closed the month above its 200-day average. The rest stays in cash.
+4. **Sell first, then buy,** with cash the account has. Nothing is borrowed or sold short.
 
-### Sessions
+Holdings within 5% of their target are left alone.
 
-On Alpaca's free data plan the bot trades **overnight (8 PM to 4 AM ET) and regular hours (9:30 AM to 4 PM ET) only**. The free feed has almost no quotes before 9 AM or after 4 PM, and the bot cannot price a sale without one. So from 3:30 AM to 4 AM, and for the last 30 minutes of regular hours, it stops buying and sells what it holds. A sale still unfilled when the quotes stop is left in the market until the next session or 8 PM, whichever is first.
+## Risk profile
 
-With `ALPACA_DATA_PLAN=plus` it trades all four sessions, and only sells off ahead of a weekend or holiday. Do not switch plans during a run.
+Set on the Profile page and fixed when a run starts.
 
-### Orders
+| Profile | Momentum part | Trend part |
+|---|---|---|
+| Conservative | 0% | 100% |
+| Moderate | 50% | 50% |
+| Aggressive | 100% | 0% |
 
-Orders are limit orders priced to fill at once: at the ask to buy, at the bid to sell. One still unfilled about 8 minutes later is cancelled.
+The profile also sets the most in one stock and the amount to invest.
 
-### End of the run
+## Orders
 
-Six weeks after a new run is started, the bot stops buying and sells what it holds at the next checks with usable quotes. Once nothing is held and no order is open, it turns itself off. Time spent stopped still counts toward the six weeks.
+Limit orders in regular hours, up to 1% past the latest price, so they fill at the market price but never at a wild one. On Alpaca's free plan that price is 15 minutes old. An order still open after 8 minutes is cancelled and tried again, up to 5 times. When the gap between buying and selling prices is more than 1%, the bot waits up to two hours for a better one. After that it sells anyway, but does not buy.
 
-## Limits (set on the Bot page)
+**Stop trading now** blocks new orders and cancels open ones, but keeps the stocks. **Sell everything** ends the run.
 
-| Limit | Default |
-|---|---|
-| Most per position | $2,000 |
-| Most open positions | 5 |
-| Most orders per day | 80 |
-
-The trading day starts at 8 PM ET. Half of the daily orders are kept for selling, and the other half is split evenly between the sessions traded, so overnight cannot use them all up.
-
-Orders that were rejected, or cancelled without filling, do not count toward the daily limit, and the limit never blocks a sale. At most 8 orders go out per check; any others wait for the next one.
-
-Do not trade the bot's symbols by hand in the same account. The bot never sells more than the account holds, but its scorecard would be wrong.
-
-**Stop trading now** blocks new orders and cancels open ones. It does not sell what the bot already holds.
+Do not trade by hand in the same account during a run: the account's value is the scorecard.
 
 ## How it is scored
 
-- **Net profit:** the paper fill price, minus half the bid-ask spread at decision time for every fill. Orders already pay the spread, so this is a deliberate extra charge for paper fills being too generous.
-- **By session:** a trade counts toward the session it was opened in.
-- **Pass mark:** net profit, as a percentage, must be higher than the benchmark's. A fixed percentage can be set on the Bot page instead.
-- **Percentages:** of the most the bot may have invested (position limit times number of positions).
-- **Benchmark:** SPY's price change over the same period, without dividends.
-- **Drawdown:** largest fall from a previous high, measured every 5 minutes.
+After each close: the run's value, SPY, and all 100 stocks held equally, since the start. Prices only, because Alpaca's paper accounts do not pay dividends. The page also shows the range that 9 in 10 periods of the same length ended in during the test.
+
+## Test on past prices
+
+January 2017 to December 2026, after costs of 0.03% per trade. The list is the 100 most traded as ranked each month, including stocks that later stopped trading.
+
+| Portfolio | Per year | Worst fall |
+|---|---|---|
+| Conservative | 10.3% | 19% |
+| Moderate | 16.7% | 37% |
+| Aggressive | 22.0% | 55% |
+| Holding SPY | 14.2% | 34% |
+| Holding all 100 equally | 14.4% | 37% |
+
+**None of this is proof.** Momentum's lead over SPY is small enough to be luck, and published strategies tend to do worse afterwards than before. A few months of results cannot settle it.
+
+## Why v1 was retired
+
+"Dip and recover" bought small dips every few minutes, day and night. On prices from January 2025 to December 2026 its average trade lost 0.03% in regular hours and made about nothing overnight, after the gap between buying and selling prices.
 
 ## Known limits of the data
 
-- On Alpaca's free plan, regular-hours quotes come from the IEX exchange only, and overnight quotes are indicative. Symbols with no quote from the last 10 minutes are skipped and logged as such. Measured on Friday 18 December 2026: no usable SPY or AAPL quotes before 9 AM, and almost none after 4 PM.
-- Alpaca paper trading ignores order size against available shares, so real overnight fills would be worse.
+- Funds are recognised by name, because Alpaca does not mark them.
+- Paper orders ignore how many shares are really on offer, so real fills could be slightly worse.

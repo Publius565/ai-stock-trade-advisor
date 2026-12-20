@@ -1,6 +1,6 @@
 # Agent Green (cloud)
 
-Paper-trading app on a Cloudflare Worker, with a React UI and a D1 database. An unattended bot trades around the clock on an Alpaca **paper** account and scores itself. There is no live-trading mode: the app refuses to start if `ALPACA_BASE_URL` is anything but the paper endpoint.
+Paper-trading app on a Cloudflare Worker, with a React UI and a D1 database. An unattended bot invests an Alpaca **paper** account in strong and rising US stocks, updates it once a month, and scores itself. There is no live-trading mode: the app refuses to start if `ALPACA_BASE_URL` is anything but the paper endpoint.
 
 - Strategy and scoring: [docs/BOT_STRATEGY.md](../../docs/BOT_STRATEGY.md)
 
@@ -33,9 +33,9 @@ With Alpaca keys the bot always uses the real time. On the simulated broker you 
 
 ## Layout
 
-- `src/worker/lib/bot.ts`: the scheduled loop, limits, kill switch
-- `src/worker/lib/strategy.ts`: the trading rule
-- `src/worker/lib/scorecard.ts`: profit after costs, by session
+- `src/worker/lib/bot.ts`: the scheduled loop, orders toward the plan, start, stop and sell everything
+- `src/worker/lib/strategy.ts`: the trading rule, and what it made on past prices
+- `src/worker/lib/scorecard.ts`: the daily record against SPY and the whole list
 - `src/worker/lib/session.ts`: overnight, pre-market, regular, after-hours
 - `src/worker/lib/alpaca.ts`, `mock.ts`: real paper broker, simulated broker
 - `src/worker/lib/orders.ts`: stores, sends and follows up orders
@@ -47,10 +47,10 @@ With Alpaca keys the bot always uses the real time. On the simulated broker you 
 
 ## Daily review
 
-After the 4 PM ET close, Claude reads the day's log and writes a short summary for the Bot page. It is off until `ANTHROPIC_API_KEY` is set.
+After the 4 PM ET close, Claude reads the day's figures and writes a short summary for the Bot page. It is off until `ANTHROPIC_API_KEY` is set.
 
 - **It cannot trade.** Claude gets figures the app has worked out, has no tools, and its answer is only stored and shown.
-- **Its own schedule.** It runs on the watch schedule, apart from the bot's checks, so a slow or failed review does not hold up trading. Days without checks are skipped, and a failed day is covered by the next review.
+- **Its own schedule.** It runs on the watch schedule, apart from the bot's checks, so a slow or failed review does not hold up trading. Days without trading are skipped, and a failed day is covered by the next review.
 - **Spending limit: $10 a calendar month** (`MONTHLY_CAP_USD`). The most a call can cost is set aside before it is made. Prices are in `review.ts` next to the model name: change both together.
 - **What is sent:** orders, prices, counts, limits and results. No names, email addresses, account numbers or keys.
 
@@ -59,10 +59,10 @@ To host it, set the key with `npx wrangler secret put ANTHROPIC_API_KEY`.
 Trigger it locally with:
 
 ```bash
-curl "http://127.0.0.1:8787/cdn-cgi/local/scheduled?cron=7,22,37,52+*+*+*+*&time=1798233720000"
+curl "http://127.0.0.1:8787/cdn-cgi/local/scheduled?cron=7,22,37,52+*+*+*+*&time=1798235520000"
 ```
 
-The time must be a weekday at 21:22, 21:52, 22:22 or 22:52 UTC. This calls Claude for real if your `.dev.vars` has a key.
+The time must be a weekday at 21:52 UTC, or 22:07 to 22:52. This calls Claude for real if your `.dev.vars` has a key.
 
 ## Email
 

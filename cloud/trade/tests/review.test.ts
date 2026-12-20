@@ -3,22 +3,23 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/worker/app";
 import worker from "../src/worker/index";
-import { getConfig, getScorecard, runTick, startBot, stopBot } from "../src/worker/lib/bot";
+import { getConfig, runTick, startBot, stopBot } from "../src/worker/lib/bot";
 import { getReviews, MONTHLY_CAP_USD, parseReview, reviewDay, runReviews } from "../src/worker/lib/review";
+import { ensureStockList } from "../src/worker/lib/stocklist";
 import { findProblem, isReviewTime, WATCH_CRON } from "../src/worker/lib/watch";
 import type { Env } from "../src/worker/types";
 import { testDb } from "./d1";
 
 const USER = "user_trader_001";
-// Monday 21 December 2026, 4:22 PM ET.
-const AT = new Date("2026-12-21T21:22:00Z");
+// Monday 21 December 2026, 4:52 PM ET.
+const AT = new Date("2026-12-21T21:52:00Z");
 const sec = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 const START = sec("2026-12-21T01:00:00Z");
 
 const GOOD = {
   headline: "A quiet day.",
+  what_moved_it: ["AAPL helped most."],
   what_it_did: ["Bought and sold AAPL once."],
-  why_it_held_back: ["Mostly no dip."],
   anything_odd: [],
 };
 
@@ -55,37 +56,27 @@ afterEach(() => {
 async function setUp(extra: Partial<Env> = {}): Promise<Env> {
   const env = { DB: testDb(), APP_ID: "trade", SESSION_TTL_SECONDS: "3600", ANTHROPIC_API_KEY: "test-key", ...extra } as Env;
   await getConfig(env.DB, USER);
-  await env.DB.prepare(`UPDATE trade_bot_config SET enabled = 1, run_broker = 'mock', run_started_at = ? WHERE user_id = ?`)
+  await env.DB.prepare(`UPDATE trade_bot_config SET enabled = 1, run_broker = 'mock', run_started_at = ?, run_risk = 'moderate',
+       run_max_position_pct = 0.1, run_capital = 100000, run_start_equity = 100000, run_start_spy = 600 WHERE user_id = ?`)
     .bind(START, USER).run();
-  await addDay(env, START);
+  await addDay(env, "2026-12-21");
   return env;
 }
 
-/** Three checks of two symbols, with one AAPL round trip that made $4 before costs. */
-async function addDay(env: Env, from: number) {
+/** One trading day: two fills and the scorecard entry after the close. */
+async function addDay(env: Env, day: string, value = 100_003.8) {
   const db = env.DB;
-  for (const [i, side, price] of [[1, "buy", 100], [2, "sell", 102]] as const) {
+  for (const [side, price] of [["buy", 100], ["sell", 102]] as const) {
     await db.prepare(
       `INSERT INTO trade_orders (id, user_id, symbol, side, order_type, quantity, limit_price, status, broker, broker_order_id,
-         filled_price, filled_quantity, filled_at, created_at, updated_at, source, session, bid, ask)
-       VALUES (?, ?, 'AAPL', ?, 'limit', 2, ?, 'filled', 'mock', 'b', ?, 2, ?, ?, ?, 'bot', 'overnight', 99.95, 100.05)`,
-    ).bind(`o${from}-${i}`, USER, side, price, price, from + i * 300, from + i * 300, from + i * 300).run();
+         filled_price, filled_quantity, filled_at, created_at, updated_at, source, session)
+       VALUES (?, ?, 'AAPL', ?, 'limit', 2, ?, 'filled', 'mock', 'b', ?, 2, ?, ?, ?, 'bot', 'regular')`,
+    ).bind(`o${day}-${side}`, USER, side, price, price, ...Array(3).fill(sec(`${day}T15:05:00Z`))).run();
   }
-  for (const i of [1, 2, 3]) {
-    const at = from + i * 300;
-    for (const [symbol, action, reason, order] of [
-      ["SPY", "hold", `no dip (-0.1${i}%)`, null],
-      ["AAPL", i === 1 ? "buy" : i === 2 ? "sell" : "hold", i === 3 ? "no dip (0.01%)" : "traded", i === 3 ? null : `o${from}-${i}`],
-    ] as const) {
-      await db.prepare(
-        `INSERT INTO trade_decisions (user_id, broker, decided_at, session, symbol, action, reason, bid, ask, mid, order_id)
-         VALUES (?, 'mock', ?, 'overnight', ?, ?, ?, 99.95, 100.05, 100, ?)`,
-      ).bind(USER, at, symbol, action, reason, order).run();
-    }
-    await db.prepare(
-      `INSERT INTO trade_bot_equity (user_id, broker, at, session, net_pnl, benchmark_price) VALUES (?, 'mock', ?, 'overnight', ?, 600)`,
-    ).bind(USER, at, i === 3 ? 3.8 : 0).run();
-  }
+  await db.prepare(
+    `INSERT INTO strategy_days (user_id, broker, run_started_at, day, at, value, spy_pct, list_pct, peak, max_drawdown_pct, holdings)
+     VALUES (?, 'mock', ?, ?, ?, ?, 0.5, 1, ?, 0, 60)`,
+  ).bind(USER, START, day, sec(`${day}T21:37:00Z`), value, value).run();
 }
 
 const rows = async (env: Env) =>
@@ -100,18 +91,16 @@ describe("daily review", () => {
     expect(reviews).toHaveLength(1);
     expect(reviews[0]).toMatchObject({
       trade_date: "2026-12-21", simulated: true, review: GOOD,
-      figures: { checks: 3, buys: 1, sells: 1, net_change: 3.8, run_net: 3.8 },
+      figures: { holdings: 60, buys: 1, sells: 1, net_change: 3.8, run_net: 3.8, run_pct: 0, spy_pct: 0.5, list_pct: 1 },
     });
     // 5,000 tokens in at $4 and 1,000 out at $20 per million.
     expect(spent_usd).toBeCloseTo(0.04, 6);
 
     const sent = JSON.parse(calls[0]!.body.messages[0].content.split("\n\n")[1]);
     expect(sent.broker).toContain("SIMULATED");
-    expect(sent.orders).toHaveLength(2);
-    // Figures in the reasons do not split one reason into many.
-    expect(sent.reasons_for_not_trading).toEqual([
-      { session: "overnight", action: "hold", times: 4, symbols: 2, why: "no dip" },
-    ]);
+    expect(sent.trades.bought).toEqual({ side: "buy", sent: 1, filled: 1, dollars: 200 });
+    expect(sent.this_period).toMatchObject({ spy_change_pct: 0.5, all_100_stocks_change_pct: 1 });
+    expect(sent.run_so_far.normal_range_for_this_long_pct[0]).toBeLessThan(0);
   });
 
   it("gives Claude no tools, and no names, addresses, ids or keys", async () => {
@@ -122,7 +111,7 @@ describe("daily review", () => {
     expect(calls[0]!.headers.get("authorization")).toBe("Bearer test-key");
     expect(calls[0]!.body.tools).toBeUndefined();
     const body = JSON.stringify(calls[0]!.body);
-    for (const secret of [USER, "trader@example.com", "Demo Trader", "test-key", `o${START}-1`]) {
+    for (const secret of [USER, "trader@example.com", "Demo Trader", "test-key", "o2026-12-21-buy"]) {
       expect(body, secret).not.toContain(secret);
     }
   });
@@ -131,7 +120,7 @@ describe("daily review", () => {
     const env = await setUp();
     const snapshot = async () =>
       JSON.stringify(await Promise.all(
-        ["trade_bot_config", "trade_orders", "trade_positions", "trade_decisions", "trade_bot_equity"].map(
+        ["trade_bot_config", "trade_orders", "trade_positions", "trade_decisions", "strategy_changes", "strategy_days"].map(
           async (t) => (await env.DB.prepare(`SELECT * FROM ${t}`).all()).results),
       ));
     const before = await snapshot();
@@ -146,22 +135,22 @@ describe("daily review", () => {
     expect(await reviewDay(env, USER, new Date(AT.getTime() + 1800_000))).toBe("already reviewed");
     expect(calls).toHaveLength(1);
 
-    const next = new Date("2026-12-22T21:17:00Z");
+    const next = new Date("2026-12-22T21:52:00Z");
     vi.setSystemTime(next);
     expect(await reviewDay(env, USER, next)).toBe("nothing to review");
-    await addDay(env, sec("2026-12-22T02:00:00Z"));
+    await addDay(env, "2026-12-22");
     expect(await reviewDay(env, USER, next)).toBe("written");
     const { reviews } = await getReviews(env, USER);
     // The same $3.80 again at the end of day two is no change.
-    expect(reviews[0]).toMatchObject({ trade_date: "2026-12-22", figures: { checks: 3, net_change: 0, run_net: 3.8 } });
+    expect(reviews[0]).toMatchObject({ trade_date: "2026-12-22", figures: { buys: 1, net_change: 0, run_net: 3.8 } });
   });
 
-  it("does nothing without a key, a run, or any checks", async () => {
+  it("does nothing without a key, a run, or any trading day", async () => {
     const off = await setUp({ ANTHROPIC_API_KEY: undefined });
     await runReviews(off, AT);
     expect(await getReviews(off, USER)).toMatchObject({ enabled: false, reviews: [] });
     const idle = await setUp();
-    await idle.DB.prepare(`DELETE FROM trade_decisions`).run();
+    await idle.DB.prepare(`DELETE FROM strategy_days`).run();
     expect(await reviewDay(idle, USER, AT)).toBe("nothing to review");
     expect(calls).toHaveLength(0);
   });
@@ -271,9 +260,9 @@ describe("watch schedule", () => {
     expect((await getConfig(env.DB, USER)).last_tick_at).not.toBeNull();
   });
 
-  it("reviews four times at most, after the close, on weekdays, in winter and summer", () => {
+  it("reviews five times at most, after the scorecard entry, on weekdays, in winter and summer", () => {
     const minutes = WATCH_CRON.split(" ")[0]!.split(",").map(Number);
-    for (const [date, slots] of [["2026-12-21", 4], ["2026-07-06", 4], ["2026-12-19", 0], ["2026-12-20", 0]] as const) {
+    for (const [date, slots] of [["2026-12-21", 5], ["2026-07-06", 5], ["2026-12-19", 0], ["2026-12-20", 0]] as const) {
       const due = [];
       for (let h = 0; h < 24; h++) for (const m of minutes) {
         const at = new Date(Date.parse(`${date}T00:00:00Z`) + (h * 60 + m) * 60_000);
@@ -302,6 +291,7 @@ describe("failure alerts", () => {
       } } as unknown as SendEmail,
       REVIEW_EMAIL_FROM: "bot@example.com",
     });
+    await ensureStockList(env, later(0));
     await startBot(env, USER, later(0), false);
     return env;
   }
@@ -399,19 +389,6 @@ describe("failure alerts", () => {
     expect(findProblem({ ...bot, failing_since: now - 600 }, now)?.title).toMatch(/failing/);
     expect(findProblem({ ...bot, last_tick_at: now - 1199 }, now)).toBeNull();
     expect(findProblem({ ...bot, last_tick_at: now - 1200 }, now)?.title).toMatch(/stopped/);
-  });
-});
-
-describe("planned length of a run", () => {
-  it("is reached after six weeks of checks, not before", async () => {
-    const env = await setUp();
-    const at = async (days: number) => {
-      await env.DB.prepare(`INSERT INTO trade_bot_equity (user_id, broker, at, session, net_pnl) VALUES (?, 'mock', ?, 'regular', 0)`)
-        .bind(USER, START + days * 86400).run();
-      return (await getScorecard(env.DB, await getConfig(env.DB, USER)))!.complete;
-    };
-    expect(await at(41)).toBe(false);
-    expect(await at(42)).toBe(true);
   });
 });
 

@@ -1,97 +1,118 @@
 import type { Quote } from "./broker";
+import type { ListItem } from "./stocklist";
 
 /**
- * Strategy v1, "dip and recover". Long only, same rule in every session.
+ * Strategy v2, "momentum and trend". Once a month, from the 100 most-traded US stocks:
  *
- * Average = mean of the bot's own mid prices over the last 2 hours.
- * Buy  when the mid price is at least 0.4% below that average.
- * Sell when it is 0.4% above the entry price (the dip has recovered), or 1.5% below
- *      it, or held 8 hours, or trading or usable quotes are about to stop, or the
- *      run is over.
+ * Momentum part: the 20 with the best past year, leaving out the latest month, in equal amounts.
+ * Trend part: each stock above its 200-day average gets 1/100; the rest stays in cash.
  *
- * Keep docs/BOT_STRATEGY.md in step with these numbers. Changing them mid-run
- * makes the scorecard meaningless, so start a new run when you do.
+ * Your risk profile sets how much goes to each part. Nothing is sold short or borrowed.
+ * Keep docs/BOT_STRATEGY.md in step. These are the settings tested on past prices, so a
+ * change means a new test and a new run.
  */
 export const RULES = {
-  averageWindowSeconds: 2 * 3600,
-  minSamples: 12,
-  entryDip: 0.004,
-  exitGain: 0.004,
-  stopLoss: 0.015,
-  maxHoldSeconds: 8 * 3600,
-  cooldownSeconds: 3600,
-  maxSpread: 0.0025,
-  maxQuoteAgeSeconds: 10 * 60,
+  strongest: 20,
+  /** Kept back so that small price moves between planning and buying never need borrowing. */
+  cashBuffer: 0.01,
+  /** A holding closer than this to its target is left alone, to save trading costs. */
+  minTradeUsd: 20,
+  minTradeShare: 0.05,
+  /** With a wider gap between buying and selling prices than this, wait for a better one. */
+  maxSpread: 0.01,
+  /** How long to wait for a fair price. After that, sell anyway but do not buy. */
+  patienceSeconds: 2 * 3600,
 } as const;
 
-export type StrategyInput = {
-  now: number; // unix seconds
-  quote: Quote | undefined;
-  average: number | null;
-  samples: number;
-  position: { quantity: number; entryPrice: number; openedAt: number } | null;
-  lastSellAt: number | null;
-  closingSoon: boolean;
-  /** The run has reached its planned end: sell what is held and buy nothing more. */
-  runOver?: boolean;
+export type Risk = "conservative" | "moderate" | "aggressive";
+
+/** Share of the money in the momentum part. The rest follows the trend part. */
+export const MOMENTUM_SHARE: Record<Risk, number> = { conservative: 0, moderate: 0.5, aggressive: 1 };
+
+/**
+ * The same portfolio on past prices, January 2017 to December 2026, after costs: average and
+ * spread of its daily log returns, and its worst drop. Used only to show what is normal.
+ */
+export const PAST_TEST: Record<Risk, { mean: number; sd: number; per_year_pct: number; worst_drop_pct: number }> = {
+  conservative: { mean: 3.9016e-4, sd: 0.0089, per_year_pct: 10.3, worst_drop_pct: 18.5 },
+  moderate: { mean: 6.1318e-4, sd: 0.01607, per_year_pct: 16.7, worst_drop_pct: 37.4 },
+  aggressive: { mean: 7.8863e-4, sd: 0.02411, per_year_pct: 22.0, worst_drop_pct: 55.2 },
 };
 
-export type Signal = {
+/** Where 9 in 10 periods of this many trading days would end, if the future were like the test. */
+export function normalRange(risk: Risk, days: number): { low_pct: number; high_pct: number } {
+  const { mean, sd } = PAST_TEST[risk];
+  const at = (z: number) => (Math.exp(mean * days + z * sd * Math.sqrt(days)) - 1) * 100;
+  return { low_pct: at(-1.645), high_pct: at(1.645) };
+}
+
+export type Target = { weight: number; reason: string };
+
+/** The share of the portfolio each stock should have. Stocks that should not be held are left out. */
+export function targetWeights(items: ListItem[], risk: Risk, maxPosition: number): Map<string, Target> {
+  const momentum = MOMENTUM_SHARE[risk];
+  const out = new Map<string, Target>();
+  for (const x of items) {
+    const strong = momentum > 0 && x.momentum_rank <= RULES.strongest;
+    const rising = momentum < 1 && x.close > x.average_200;
+    const weight = (strong ? momentum / RULES.strongest : 0) + (rising ? (1 - momentum) / items.length : 0);
+    if (!weight) continue;
+    const why = [strong ? `number ${x.momentum_rank} for strength` : "", rising ? "above its 200-day average" : ""];
+    out.set(x.symbol, {
+      weight: Math.min(weight, maxPosition) * (1 - RULES.cashBuffer),
+      reason: why.filter(Boolean).join(", "),
+    });
+  }
+  return out;
+}
+
+export type PlanLine = {
+  symbol: string;
   action: "buy" | "sell" | "hold" | "skip";
+  /** Shares to end up with. */
+  quantity: number;
   reason: string;
-  /** Null when the quote is missing or stale, so it never feeds the average. */
-  mid: number | null;
+  /** The price it was planned at. */
+  price?: number;
 };
 
-const pct = (x: number) => `${(x * 100).toFixed(2)}%`;
-
-export function evaluate(i: StrategyInput): Signal {
-  if (!i.quote) return { action: "skip", reason: "no quote", mid: null };
-  const age = i.now - i.quote.at / 1000;
-  if (age > RULES.maxQuoteAgeSeconds) {
-    return {
-      action: "skip",
-      reason: `stale quote (${Math.round(age / 60)} min old)`,
-      mid: null,
-    };
-  }
-
-  const mid = (i.quote.bid + i.quote.ask) / 2;
-  const out = (action: Signal["action"], reason: string): Signal => ({
-    action,
-    reason,
-    mid,
-  });
-
-  if (i.position) {
-    const change = mid / i.position.entryPrice - 1;
-    if (i.runOver) return out("sell", "the run is over");
-    if (i.closingSoon) return out("sell", "trading or quotes about to stop");
-    if (change <= -RULES.stopLoss) {
-      return out("sell", `stop loss (${pct(change)})`);
+/** Turns target shares of the portfolio into share counts, one line for every stock considered. */
+export function makePlan(p: {
+  items: ListItem[];
+  targets: Map<string, Target>;
+  held: Map<string, number>;
+  quotes: Record<string, Quote>;
+  value: number;
+}): PlanLine[] {
+  const lines: PlanLine[] = [];
+  const known = new Map(p.items.map((x) => [x.symbol, x]));
+  for (const symbol of new Set([...p.held.keys(), ...known.keys()])) {
+    const held = p.held.get(symbol) ?? 0;
+    const target = p.targets.get(symbol);
+    const quote = p.quotes[symbol];
+    if (!target) {
+      const reason = known.has(symbol) ? "below its 200-day average, and not among the strongest" : "no longer on the list";
+      lines.push({ symbol, quantity: 0, reason, action: held > 0 ? "sell" : "skip" });
+      continue;
     }
-    if (i.now - i.position.openedAt >= RULES.maxHoldSeconds) {
-      return out("sell", "held for the maximum time");
+    const keep = (why: string): PlanLine => ({
+      symbol, quantity: held, action: held > 0 ? "hold" : "skip", reason: `${target.reason}; ${why}`,
+    });
+    if (!quote) {
+      lines.push(keep("no price to trade at"));
+      continue;
     }
-    if (change >= RULES.exitGain) {
-      return out("sell", `recovered (${pct(change)} from entry)`);
+    const price = (quote.bid + quote.ask) / 2;
+    const wanted = target.weight * p.value;
+    const gap = wanted - held * price;
+    if (held > 0 && Math.abs(gap) < Math.max(RULES.minTradeUsd, wanted * RULES.minTradeShare)) {
+      lines.push(keep("already close to its target"));
+      continue;
     }
-    return out("hold", `holding (${pct(change)} from entry)`);
+    const step = known.get(symbol)?.fractionable ? 1000 : 1;
+    const quantity = Math.floor((wanted / price) * step) / step;
+    if (quantity <= 0) lines.push(keep("one share costs more than its target"));
+    else lines.push({ symbol, quantity, price, reason: target.reason, action: quantity > held ? "buy" : quantity < held ? "sell" : "hold" });
   }
-
-  if (i.runOver) return out("hold", "the run is over");
-  if (i.average == null || i.samples < RULES.minSamples) {
-    return out("hold", `warming up (${i.samples}/${RULES.minSamples} samples)`);
-  }
-  const dip = mid / i.average - 1;
-  if (dip > -RULES.entryDip) return out("hold", `no dip (${pct(dip)})`);
-  if (i.closingSoon) return out("skip", "trading or quotes about to stop");
-  if (i.lastSellAt != null && i.now - i.lastSellAt < RULES.cooldownSeconds) {
-    return out("skip", "cooling down after last sell");
-  }
-  const spread = (i.quote.ask - i.quote.bid) / mid;
-  if (spread > RULES.maxSpread) {
-    return out("skip", `spread too wide (${pct(spread)})`);
-  }
-  return out("buy", `dip of ${pct(dip)} against 2h average`);
+  return lines;
 }

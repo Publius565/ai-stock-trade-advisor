@@ -89,8 +89,7 @@ export async function submitOrder(
       order_type: o.orderType,
       quantity: o.quantity,
       limit_price: o.limitPrice,
-      // Bot orders are always limits. Without this, a late sale would end at the 4 PM close.
-      extended_hours: o.session !== "regular" || o.source === "bot",
+      extended_hours: o.session !== "regular",
       client_order_id: id,
     });
     await saveResult(db, id, result, o.now).run();
@@ -170,7 +169,7 @@ export async function syncOrders(
               client_order_id, source, created_at
        FROM trade_orders
        WHERE user_id = ? AND broker = ? AND status IN ('pending', 'submitted')
-       ORDER BY created_at LIMIT 20`,
+       ORDER BY created_at LIMIT 100`,
     )
     .bind(userId, broker.name)
     .all<OpenOrderRow>();
