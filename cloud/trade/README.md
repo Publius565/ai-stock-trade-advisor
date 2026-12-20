@@ -40,6 +40,7 @@ With Alpaca keys the bot always uses the real time. On the simulated broker you 
 - `src/worker/lib/alpaca.ts`, `mock.ts`: real paper broker, simulated broker
 - `src/worker/lib/orders.ts`: stores, sends and follows up orders
 - `src/worker/lib/review.ts`: the daily review written by Claude
+- `src/worker/lib/watch.ts`: failure alerts, and when the review runs
 - `migrations/`: database schema
 - `src/web/`: the UI
 
@@ -48,19 +49,29 @@ With Alpaca keys the bot always uses the real time. On the simulated broker you 
 After the 4 PM ET close, Claude reads the day's log and writes a short summary for the Bot page. It is off until `ANTHROPIC_API_KEY` is set.
 
 - **It cannot trade.** Claude gets figures the app has worked out, has no tools, and its answer is only stored and shown.
-- **Its own schedule.** It runs apart from the bot's checks, so a slow or failed review does not hold up trading. Days without checks are skipped, and a failed day is covered by the next review.
+- **Its own schedule.** It runs on the watch schedule, apart from the bot's checks, so a slow or failed review does not hold up trading. Days without checks are skipped, and a failed day is covered by the next review.
 - **Spending limit: $10 a calendar month** (`MONTHLY_CAP_USD`). The most a call can cost is set aside before it is made. Prices are in `review.ts` next to the model name: change both together.
 - **What is sent:** orders, prices, counts, limits and results. No names, email addresses, account numbers or keys.
 
-To host it, set the key with `npx wrangler secret put ANTHROPIC_API_KEY`. For email as well, set up a sending domain with `npx wrangler email sending enable <domain>`, then set `REVIEW_EMAIL_FROM` the same way to an address on it. Reviews go to the owner's login address; on Cloudflare's free plan that must be a verified destination address.
+To host it, set the key with `npx wrangler secret put ANTHROPIC_API_KEY`.
 
 Trigger it locally with:
 
 ```bash
-curl "http://127.0.0.1:8787/cdn-cgi/local/scheduled?cron=17,47+21,22+*+*+MON-FRI"
+curl "http://127.0.0.1:8787/cdn-cgi/local/scheduled?cron=7,22,37,52+*+*+*+*&time=1798233720000"
 ```
 
-This calls Claude for real if your `.dev.vars` has a key. Local email is written to a file, not sent.
+The time must be a weekday at 21:22, 21:52, 22:22 or 22:52 UTC. This calls Claude for real if your `.dev.vars` has a key.
+
+## Email
+
+Optional. Reviews and failure alerts go to the owner's login address. While the bot is running, one email is sent when checks have failed for 10 minutes or have not finished for 20, and one when they recover.
+
+1. Set up a sending domain: `npx wrangler email sending enable <subdomain>`. **Use a subdomain kept for this.** If the name has no DMARC record, Cloudflare adds one that rejects unauthenticated mail, which can block normal email sent from the same name.
+2. Set `REVIEW_EMAIL_FROM` with `npx wrangler secret put` to an address on it.
+3. On Cloudflare's free plan, the login address must be a verified destination address.
+
+Local email is written to a file, not sent.
 
 ## Host it
 

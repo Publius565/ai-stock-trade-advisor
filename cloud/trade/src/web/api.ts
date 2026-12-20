@@ -32,6 +32,8 @@ export type BotStatus = {
   };
   scorecard: {
     started_at: number;
+    /** The run has reached its planned six weeks. */
+    complete: boolean;
     capital: number;
     open_positions: number;
     total: Omit<SessionScore, "session">;

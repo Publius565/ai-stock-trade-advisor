@@ -21,9 +21,9 @@
     }
   ],
   // The bot ticks every 5 minutes and does nothing while the market is closed.
-  // The second schedule is the daily review: REVIEW_CRON in src/worker/lib/review.ts.
-  "triggers": { "crons": ["*/5 * * * *", "17,47 21,22 * * MON-FRI"] },
-  // Sends the daily review to the owner's own login address.
+  // The second schedule watches the bot and starts the daily review: WATCH_CRON in src/worker/lib/watch.ts.
+  "triggers": { "crons": ["*/5 * * * *", "7,22,37,52 * * * *"] },
+  // Sends the daily review and failure alerts to the owner's own login address.
   "send_email": [{ "name": "REVIEW_EMAIL" }],
   "ratelimits": [
     { "name": "LOGIN_LIMITER", "namespace_id": "48213", "simple": { "limit": 10, "period": 60 } }
@@ -37,5 +37,5 @@
   }
   // Secrets (set via wrangler secret / .dev.vars): ALPACA_API_KEY, ALPACA_SECRET_KEY, ALPHA_VANTAGE_API_KEY
   // Optional: ALPACA_DATA_PLAN ("basic" or "plus")
-  // Daily review: ANTHROPIC_API_KEY, and REVIEW_EMAIL_FROM to also get it by email
+  // Daily review: ANTHROPIC_API_KEY, and REVIEW_EMAIL_FROM to get it and failure alerts by email
 }

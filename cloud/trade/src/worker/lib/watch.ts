@@ -1,0 +1,121 @@
+import type { Env } from "../types";
+import { emailOn, emailProblem, sendEmail } from "./email";
+import { clock, runReviews } from "./review";
+
+/**
+ * Runs apart from the bot's 5-minute checks, so it still works when those fail, are cut
+ * off part-way, or never start. Must match wrangler.jsonc.
+ */
+export const WATCH_CRON = "7,22,37,52 * * * *";
+
+/** Three failed checks in a row: the first one, then 10 minutes later the third. */
+const FAILING_SECONDS = 10 * 60;
+/** Checks run every 5 minutes, market open or not, so this means several were missed. */
+const SILENT_SECONDS = 20 * 60;
+
+export async function runWatch(env: Env, scheduledAt: Date): Promise<void> {
+  try {
+    await watchBots(env, scheduledAt);
+  } catch (e) {
+    console.error(JSON.stringify({ event: "watch_failed", message: e instanceof Error ? e.message : String(e) }));
+  }
+  if (isReviewTime(scheduledAt)) await runReviews(env, scheduledAt);
+}
+
+/**
+ * After the 4 PM ET close in both winter and summer time, and before the 8 PM start of
+ * the next trading day. The first slot normally does it; the rest are second chances.
+ */
+export function isReviewTime(at: Date): boolean {
+  const weekday = at.getUTCDay() >= 1 && at.getUTCDay() <= 5;
+  return weekday && [21, 22].includes(at.getUTCHours()) && [22, 52].includes(at.getUTCMinutes());
+}
+
+type Watched = {
+  user_id: string;
+  email: string;
+  enabled: number;
+  last_tick_at: number | null;
+  updated_at: number;
+  last_error: string | null;
+  failing_since: number | null;
+  alerted_at: number | null;
+};
+
+/** One email when the running bot is in trouble, and one when it has recovered. */
+export async function watchBots(env: Env, scheduledAt: Date): Promise<void> {
+  if (!emailOn(env)) return;
+  // Same as the bot: a chosen time is only for simulation.
+  const now = Math.floor((env.ALPACA_API_KEY ? Date.now() : scheduledAt.getTime()) / 1000);
+  const rows = await env.DB.prepare(
+    `SELECT c.user_id, u.email, c.enabled, c.last_tick_at, c.updated_at, c.last_error, c.failing_since, c.alerted_at
+     FROM trade_bot_config c
+     JOIN users u ON u.id = c.user_id
+     JOIN app_memberships m ON m.user_id = c.user_id AND m.app_id = ?
+     WHERE m.status = 'active' AND (c.enabled = 1 OR c.alerted_at IS NOT NULL)`,
+  )
+    .bind(env.APP_ID || "trade")
+    .all<Watched>();
+
+  for (const bot of rows.results) {
+    const problem = bot.enabled ? findProblem(bot, now) : null;
+    if (Boolean(problem) === (bot.alerted_at != null)) continue;
+    const next = problem ? now : null;
+    // Marked first, so two runs at once cannot both send it.
+    const marked = await env.DB.prepare(
+      `UPDATE trade_bot_config SET alerted_at = ? WHERE user_id = ? AND alerted_at IS ?`,
+    )
+      .bind(next, bot.user_id, bot.alerted_at)
+      .run();
+    // Stopped by hand while in trouble: the owner already knows.
+    if (!marked.meta.changes || !bot.enabled) continue;
+    try {
+      await sendEmail(env, bot.email, problem ? problemMail(problem) : recoveredMail(bot));
+      console.log(JSON.stringify({ event: "alert_sent", kind: problem ? "problem" : "recovered" }));
+    } catch (e) {
+      await env.DB.prepare(`UPDATE trade_bot_config SET alerted_at = ? WHERE user_id = ?`)
+        .bind(bot.alerted_at, bot.user_id)
+        .run();
+      console.error(JSON.stringify({ event: "alert_not_sent", message: emailProblem(e) }));
+    }
+  }
+}
+
+type Problem = { title: string; detail: string };
+
+export function findProblem(
+  bot: Pick<Watched, "last_tick_at" | "updated_at" | "last_error" | "failing_since">,
+  now: number,
+): Problem | null {
+  // Pressing Start counts, so an old run's last check is not taken for a missed one.
+  const lastSign = Math.max(bot.last_tick_at ?? 0, bot.updated_at);
+  if (now - lastSign >= SILENT_SECONDS) {
+    return {
+      title: "checks have stopped",
+      detail: `No check has finished since ${clock(lastSign)}. They should run every 5 minutes.`,
+    };
+  }
+  if (bot.failing_since != null && now - bot.failing_since >= FAILING_SECONDS) {
+    return {
+      title: "checks are failing",
+      detail: `Checks have been failing since ${clock(bot.failing_since)}. The last error was:\n${bot.last_error ?? "unknown"}`,
+    };
+  }
+  return null;
+}
+
+const problemMail = ({ title, detail }: Problem) => ({
+  subject: `Agent Green problem: ${title}`,
+  text: [
+    detail,
+    "",
+    "While this lasts, the bot may not be able to sell what it holds. Open the Bot page to see its state, or Alpaca's paper dashboard to see its positions.",
+    "",
+    "You will get one more email when it recovers. Paper trading only: no real money is involved.",
+  ].join("\n"),
+});
+
+const recoveredMail = (bot: Watched) => ({
+  subject: "Agent Green has recovered",
+  text: `Checks are working again. The last one ran at ${clock(bot.last_tick_at ?? bot.updated_at)}.`,
+});

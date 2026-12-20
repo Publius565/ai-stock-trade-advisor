@@ -1,7 +1,7 @@
 import { createApp } from "./app";
 import { runAllBots } from "./lib/bot";
 import { assertPaperOnly } from "./lib/broker";
-import { REVIEW_CRON, runReviews } from "./lib/review";
+import { runWatch, WATCH_CRON } from "./lib/watch";
 import type { Env } from "./types";
 
 const app = createApp();
@@ -31,8 +31,8 @@ export default {
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {
     assertPaperOnly(env);
     const at = new Date(controller.scheduledTime);
-    // Anything but the review's own schedule is a bot check, so a mix-up never stops trading.
-    if (controller.cron === REVIEW_CRON) await runReviews(env, at);
+    // Anything but the watch schedule is a bot check, so a mix-up never stops trading.
+    if (controller.cron === WATCH_CRON) await runWatch(env, at);
     else await runAllBots(env, at);
   },
 };

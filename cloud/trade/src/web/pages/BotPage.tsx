@@ -112,6 +112,18 @@ export function BotPage() {
         </p>
       </div>
 
+      {card?.complete && running && (
+        <p className="notice" role="status">
+          <strong>This run has reached six weeks.</strong>{" "}
+          It made {pct(card.net_pct)} after costs.{" "}
+          {card.pass_mark_pct == null
+            ? "No pass mark was set."
+            : `That is ${card.passing ? "at or above" : "below"} your pass mark of ${pct(card.pass_mark_pct)}.`}{" "}
+          {card.benchmark_pct != null && `Holding SPY would have made ${pct(card.benchmark_pct)}. `}
+          The bot keeps trading until you stop it.
+        </p>
+      )}
+
       {card && (
         <div className="panel">
           <h3>Scorecard</h3>

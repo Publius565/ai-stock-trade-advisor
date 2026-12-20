@@ -2,6 +2,7 @@ import type { Env } from "../types";
 import { getConfig, getScorecard, type BotConfig } from "./bot";
 import { tradedSessions } from "./broker";
 import { newId } from "./crypto";
+import { emailOn, emailProblem, sendEmail } from "./email";
 import { easternTime } from "./session";
 import { RULES } from "./strategy";
 
@@ -10,14 +11,6 @@ import { RULES } from "./strategy";
  * figures worked out here, has no tools, and its answer is stored and shown as text.
  * Nothing in this file may place an order or change a setting.
  */
-
-/**
- * After the 4 PM close in both winter and summer time, and before the 8 PM start of the
- * next trading day. The later times only matter if an earlier one failed. Kept apart
- * from the bot's own schedule so a slow or failed review cannot hold up trading.
- * Must match wrangler.jsonc.
- */
-export const REVIEW_CRON = "17,47 21,22 * * MON-FRI";
 
 /** Blake's limit for this app. Reviews pause when the next one could pass it. */
 export const MONTHLY_CAP_USD = 10;
@@ -85,7 +78,7 @@ Write in plain English, in short points a busy person can read in under a minute
 
 type Period = { start: number; end: number; tradeDate: string };
 
-/** Cron entry point: one review per account and trading day, then any unsent email. */
+/** Called by the watch schedule: one review per account and trading day, then any unsent email. */
 export async function runReviews(env: Env, scheduledAt: Date): Promise<void> {
   if (!env.ANTHROPIC_API_KEY) return;
   const users = await env.DB.prepare(
@@ -428,7 +421,7 @@ async function collectFacts(env: Env, config: BotConfig, broker: string, period:
 
 const round = (v: number) => Math.round(v * 100) / 100;
 
-function clock(unix: number): string {
+export function clock(unix: number): string {
   const { date, minutes } = easternTime(new Date(unix * 1000));
   const two = (n: number) => String(n).padStart(2, "0");
   return `${date} ${two(Math.floor(minutes / 60))}:${two(minutes % 60)} ET`;
@@ -441,8 +434,6 @@ type StoredReview = {
   figures_json: string;
   review_json: string;
 };
-
-const emailOn = (env: Env) => Boolean(env.REVIEW_EMAIL && env.REVIEW_EMAIL_FROM);
 
 /** Emails the newest review to the account's own address, once. */
 async function sendEmails(env: Env, userId: string, to: string): Promise<void> {
@@ -464,16 +455,10 @@ async function sendEmails(env: Env, userId: string, to: string): Promise<void> {
     .run();
   if (!marked.meta.changes) return;
   try {
-    await env.REVIEW_EMAIL!.send({
-      from: { email: env.REVIEW_EMAIL_FROM!, name: "Agent Green" },
-      to,
-      ...emailText(row),
-    });
+    await sendEmail(env, to, emailText(row));
   } catch (e) {
-    const code = (e as { code?: string }).code;
-    const message = e instanceof Error ? e.message : String(e);
     await env.DB.prepare(`UPDATE trade_reviews SET emailed_at = NULL, email_error = ? WHERE id = ?`)
-      .bind(`${code ? `${code}: ` : ""}${message}`.slice(0, 200), row.id)
+      .bind(emailProblem(e), row.id)
       .run();
   }
 }

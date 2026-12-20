@@ -3,14 +3,15 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/worker/app";
 import worker from "../src/worker/index";
-import { getConfig } from "../src/worker/lib/bot";
-import { getReviews, MONTHLY_CAP_USD, parseReview, REVIEW_CRON, reviewDay, runReviews } from "../src/worker/lib/review";
+import { getConfig, getScorecard, runTick, startBot, stopBot } from "../src/worker/lib/bot";
+import { getReviews, MONTHLY_CAP_USD, parseReview, reviewDay, runReviews } from "../src/worker/lib/review";
+import { findProblem, isReviewTime, WATCH_CRON } from "../src/worker/lib/watch";
 import type { Env } from "../src/worker/types";
 import { testDb } from "./d1";
 
 const USER = "user_trader_001";
-// Monday 21 December 2026, 4:17 PM ET.
-const AT = new Date("2026-12-21T21:17:00Z");
+// Monday 21 December 2026, 4:22 PM ET.
+const AT = new Date("2026-12-21T21:22:00Z");
 const sec = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 const START = sec("2026-12-21T01:00:00Z");
 
@@ -254,19 +255,163 @@ describe("daily review", () => {
   });
 });
 
-describe("review schedule", () => {
+const run = (env: Env, cron: string, at: Date) =>
+  worker.scheduled({ cron, scheduledTime: at.getTime(), noRetry() {} } as ScheduledController, env);
+
+describe("watch schedule", () => {
   it("matches wrangler.jsonc, and leaves the bot's own schedule alone", async () => {
     const config = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
-    expect(config).toContain(`"crons": ["*/5 * * * *", "${REVIEW_CRON}"]`);
+    expect(config).toContain(`"crons": ["*/5 * * * *", "${WATCH_CRON}"]`);
     const env = await setUp();
-    const run = (cron: string) =>
-      worker.scheduled({ cron, scheduledTime: AT.getTime(), noRetry() {} } as ScheduledController, env);
-    await run(REVIEW_CRON);
+    await run(env, WATCH_CRON, AT);
     expect(await rows(env)).toHaveLength(1);
     expect((await getConfig(env.DB, USER)).last_tick_at).toBeNull();
-    await run("*/5 * * * *");
+    await run(env, "*/5 * * * *", AT);
     expect(calls).toHaveLength(1);
     expect((await getConfig(env.DB, USER)).last_tick_at).not.toBeNull();
+  });
+
+  it("reviews four times at most, after the close, on weekdays, in winter and summer", () => {
+    const minutes = WATCH_CRON.split(" ")[0]!.split(",").map(Number);
+    for (const [date, slots] of [["2026-12-21", 4], ["2026-07-06", 4], ["2026-12-19", 0], ["2026-12-20", 0]] as const) {
+      const due = [];
+      for (let h = 0; h < 24; h++) for (const m of minutes) {
+        const at = new Date(Date.parse(`${date}T00:00:00Z`) + (h * 60 + m) * 60_000);
+        if (isReviewTime(at)) due.push(Number(at.toLocaleString("en-US", { timeZone: "America/New_York", hour: "numeric", hourCycle: "h23" })));
+      }
+      expect(due, date).toHaveLength(slots);
+      for (const hour of due) expect(hour >= 16 && hour < 20, `${date} ${hour}h`).toBe(true);
+    }
+  });
+});
+
+describe("failure alerts", () => {
+  const T0 = Date.parse("2026-12-22T15:00:00Z"); // Tuesday 10 AM ET
+  const later = (minutes: number) => new Date(T0 + minutes * 60_000);
+  let sent: any[];
+  let mailWorks: boolean;
+
+  async function running() {
+    sent = [];
+    mailWorks = true;
+    const env = await setUp({
+      ANTHROPIC_API_KEY: undefined,
+      REVIEW_EMAIL: { send: async (m: any) => {
+        if (!mailWorks) throw new Error("mail is down");
+        sent.push(m);
+      } } as unknown as SendEmail,
+      REVIEW_EMAIL_FROM: "bot@example.com",
+    });
+    await startBot(env, USER, later(0), false);
+    return env;
+  }
+  /** One check that works or fails. Failing means the run no longer matches the broker. */
+  const check = async (env: Env, minute: number, ok: boolean) => {
+    await env.DB.prepare(`UPDATE trade_bot_config SET run_broker = ? WHERE user_id = ?`).bind(ok ? "mock" : "alpaca", USER).run();
+    await runTick(env, USER, later(minute));
+  };
+  const watch = (env: Env, minute: number) => run(env, WATCH_CRON, later(minute));
+
+  it("stays quiet while checks work, and through one or two failures", async () => {
+    const env = await running();
+    await check(env, 5, true);
+    await watch(env, 7);
+    await check(env, 10, false);
+    await check(env, 15, false);
+    await watch(env, 17);
+    await check(env, 20, true);
+    await watch(env, 22);
+    expect(sent).toEqual([]);
+  });
+
+  it("emails the owner once when checks keep failing, and once when they recover", async () => {
+    const env = await running();
+    for (const m of [5, 10, 15, 20]) await check(env, m, false);
+    await watch(env, 22);
+    await check(env, 25, false);
+    await watch(env, 37);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ to: "trader@example.com", subject: "Agent Green problem: checks are failing" });
+    expect(sent[0].text).toContain("failing since 2026-12-22 10:05 ET");
+    expect(sent[0].text).toContain("Press Start to begin a new run");
+
+    await check(env, 40, true);
+    await watch(env, 52);
+    await check(env, 60, true);
+    await watch(env, 67);
+    expect(sent).toHaveLength(2);
+    expect(sent[1].subject).toBe("Agent Green has recovered");
+  });
+
+  it("notices when checks stop running at all", async () => {
+    const env = await running();
+    await check(env, 5, true);
+    await watch(env, 22);
+    expect(sent).toHaveLength(0);
+    await watch(env, 37);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].subject).toBe("Agent Green problem: checks have stopped");
+    expect(sent[0].text).toContain("since 2026-12-22 10:05 ET");
+  });
+
+  it("tries again when the alert itself could not be sent", async () => {
+    const env = await running();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mailWorks = false;
+    await watch(env, 37);
+    mailWorks = true;
+    await watch(env, 52);
+    await watch(env, 67);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("says nothing about a stopped bot, and starts fresh when it is started again", async () => {
+    const env = await running();
+    for (const m of [5, 10, 15, 20]) await check(env, m, false);
+    await watch(env, 22);
+    await env.DB.prepare(`UPDATE trade_bot_config SET run_broker = 'mock' WHERE user_id = ?`).bind(USER).run();
+    await stopBot(env, USER, later(25));
+    await watch(env, 37);
+    await watch(env, 600);
+    expect(sent).toHaveLength(1);
+    await startBot(env, USER, later(601), false);
+    await watch(env, 607);
+    expect(sent).toHaveLength(1);
+    await watch(env, 622);
+    expect(sent).toHaveLength(2); // a new problem after the restart is reported
+  });
+
+  it("sends nothing when email is not set up, and never stops the review", async () => {
+    const env = await setUp();
+    await run(env, WATCH_CRON, AT);
+    const broken = await setUp({ REVIEW_EMAIL: { send: async () => { throw new Error("down"); } } as unknown as SendEmail, REVIEW_EMAIL_FROM: "bot@example.com" });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await run(broken, WATCH_CRON, AT);
+    expect(await rows(env)).toHaveLength(1);
+    expect(await rows(broken)).toHaveLength(1);
+  });
+
+  it("uses the stated limits", () => {
+    const now = 1_000_000;
+    const bot = { last_tick_at: now, updated_at: 0, last_error: "x", failing_since: null };
+    expect(findProblem(bot, now)).toBeNull();
+    expect(findProblem({ ...bot, failing_since: now - 599 }, now)).toBeNull();
+    expect(findProblem({ ...bot, failing_since: now - 600 }, now)?.title).toMatch(/failing/);
+    expect(findProblem({ ...bot, last_tick_at: now - 1199 }, now)).toBeNull();
+    expect(findProblem({ ...bot, last_tick_at: now - 1200 }, now)?.title).toMatch(/stopped/);
+  });
+});
+
+describe("planned length of a run", () => {
+  it("is reached after six weeks of checks, not before", async () => {
+    const env = await setUp();
+    const at = async (days: number) => {
+      await env.DB.prepare(`INSERT INTO trade_bot_equity (user_id, broker, at, session, net_pnl) VALUES (?, 'mock', ?, 'regular', 0)`)
+        .bind(USER, START + days * 86400).run();
+      return (await getScorecard(env.DB, await getConfig(env.DB, USER)))!.complete;
+    };
+    expect(await at(41)).toBe(false);
+    expect(await at(42)).toBe(true);
   });
 });
 
