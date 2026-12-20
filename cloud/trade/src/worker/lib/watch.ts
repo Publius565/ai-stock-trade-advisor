@@ -1,6 +1,7 @@
 import type { Env } from "../types";
 import { emailOn, emailProblem, sendEmail, type Mail } from "./email";
 import { runReviews } from "./review";
+import { ensureStockList } from "./stocklist";
 
 /**
  * Runs apart from the bot's 5-minute checks, so it still works when those fail, are cut
@@ -20,6 +21,12 @@ export async function runWatch(env: Env, scheduledAt: Date): Promise<void> {
     console.error(JSON.stringify({ event: "watch_failed", message: e instanceof Error ? e.message : String(e) }));
   }
   if (isReviewTime(scheduledAt)) await runReviews(env, scheduledAt);
+  try {
+    const note = await ensureStockList(env, env.ALPACA_API_KEY ? new Date() : scheduledAt);
+    if (note !== "nothing to do") console.log(JSON.stringify({ event: "stock_list", note }));
+  } catch (e) {
+    console.error(JSON.stringify({ event: "stock_list_failed", message: e instanceof Error ? e.message : String(e) }));
+  }
 }
 
 /**

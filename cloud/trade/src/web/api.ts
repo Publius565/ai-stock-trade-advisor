@@ -56,6 +56,25 @@ export type BotStatus = {
   }>;
 };
 
+export type Research = {
+  simulated: boolean;
+  newest: { as_of: string; status: "building" | "ready" | "failed"; error: string | null } | null;
+  list: {
+    as_of: string;
+    last_day: string;
+    items: Array<{
+      rank: number;
+      symbol: string;
+      name: string;
+      dollars_traded: number;
+      close: number;
+      average_200: number;
+      momentum: number;
+      momentum_rank: number;
+    }>;
+  } | null;
+};
+
 export type BotReviews = {
   enabled: boolean;
   email_enabled: boolean;
@@ -201,6 +220,10 @@ export const api = {
       credentials: "include",
     });
     return parseJson<BotStatus>(res);
+  },
+  async getResearch() {
+    const res = await fetch("/api/research", { credentials: "include" });
+    return parseJson<Research>(res);
   },
   async getReviews() {
     const res = await fetch("/api/bot/reviews", { credentials: "include" });

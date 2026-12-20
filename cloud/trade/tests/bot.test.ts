@@ -86,7 +86,7 @@ describe("API security", () => {
   });
 
   it("asks for a login on every route except health and auth", async () => {
-    for (const path of ["profile", "watchlists", "orders", "positions", "quote/SPY", "broker/account", "bot/status"]) {
+    for (const path of ["profile", "research", "watchlists", "orders", "positions", "quote/SPY", "broker/account", "bot/status"]) {
       expect((await createApp().request(`/api/${path}`, {}, makeEnv())).status, path).toBe(401);
     }
     for (const path of ["orders", "bot/start", "bot/stop", "scanner/movers", "broker/connect"]) {
