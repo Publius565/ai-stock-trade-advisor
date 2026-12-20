@@ -155,12 +155,36 @@ describe("results for a time period", () => {
 describe("the results request", () => {
   const FIRST = "2026-12-01";
   const utc = (day: string, time: string) => new Date(`${day}T${time}:00Z`);
-  const newEnv = () => ({ DB: testDb(), APP_ID: "trade", SESSION_TTL_SECONDS: "3600" }) as Env;
+  const newEnv = () => ({ DB: testDb(), APP_ID: "trade", SESSION_TTL_SECONDS: "3600", ALLOW_SIMULATED: "true" }) as Env;
 
-  it("needs a signed-in user with paper trading", async () => {
+  it("needs a login and the permission, and shows only your own run", async () => {
     const env = newEnv();
-    const app = createApp();
-    expect((await app.request("/api/bot/results", {}, env)).status).toBe(401);
+    vi.useFakeTimers({ now: utc(FIRST, "14:00"), toFake: ["Date"] });
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    expect(await startBot(env, USER, utc(FIRST, "14:00"), false)).toEqual({ ok: true });
+    const get = async (email?: string) => {
+      const headers = { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" };
+      const login = email
+        ? await createApp().request("/api/auth/login", { method: "POST", headers, body: JSON.stringify({ email, password: "password123" }) }, env)
+        : null;
+      const Cookie = login?.headers.get("Set-Cookie")?.split(";")[0] ?? "";
+      const res = await createApp().request("/api/bot/results", { headers: { Cookie } }, env);
+      return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+    };
+    expect((await get()).status).toBe(401);
+    expect((await get("trader@example.com")).body).toMatchObject({ run: { capital: 100_000 } });
+
+    const allow = (permissions: object) =>
+      env.DB.prepare(
+        `INSERT OR REPLACE INTO app_memberships (id, user_id, app_id, role, permissions_json, status)
+         VALUES ('mem_2', 'user_noaccess_001', 'trade', 'trader', ?, 'active')`,
+      ).bind(JSON.stringify(permissions)).run();
+    await allow({ paper_trade: false });
+    const refused = await get("noaccess@example.com");
+    expect(refused.status).toBe(403);
+    expect(refused.body).not.toHaveProperty("run");
+    await allow({ paper_trade: true });
+    expect(await get("noaccess@example.com")).toEqual({ status: 200, body: { run: null } });
   });
 
   it("is empty before the first run", async () => {
@@ -206,6 +230,9 @@ describe("the results request", () => {
     await env.DB.prepare(`UPDATE trade_bot_config SET run_broker = 'alpaca'`).run();
     expect((await getResults(keys, USER, utc(FIRST, "14:00"))).holdings).toBeNull(); // broker offline
     vi.unstubAllGlobals();
+    // Keys removed on purpose: the history still shows.
+    const none = await getResults({ ...env, ALLOW_SIMULATED: undefined } as Env, USER, utc(FIRST, "14:00"));
+    expect(none).toMatchObject({ run: { capital: 100_000 }, holdings: null });
   });
 
   it("counts forecasts the same way as the Research page", async () => {

@@ -96,8 +96,8 @@ export async function getResults(env: Env, userId: string, now: Date) {
 
 /** What is held now, or null when the broker cannot say: an old copy would look current. */
 async function getHoldings(env: Env, config: BotConfig, now: Date) {
-  if (config.run_broker !== brokerName(env)) return null;
   try {
+    if (config.run_broker !== brokerName(env)) return null;
     const positions = await (await createBroker(env, config.user_id, now)).getPositions();
     return positions
       .filter((p) => p.quantity > 0)
