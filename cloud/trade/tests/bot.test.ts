@@ -86,7 +86,7 @@ describe("API security", () => {
     for (const path of ["profile", "research", "watchlists", "orders", "positions", "quote/SPY", "broker/account", "bot/status"]) {
       expect((await createApp().request(`/api/${path}`, {}, makeEnv())).status, path).toBe(401);
     }
-    for (const path of ["orders", "bot/start", "bot/stop", "bot/sell-out", "scanner/movers", "broker/connect"]) {
+    for (const path of ["orders", "bot/start", "bot/stop", "bot/sell-out", "bot/keep-stocks", "scanner/movers", "broker/connect"]) {
       expect((await createApp().request(`/api/${path}`, { method: "POST" }, makeEnv())).status, path).toBe(401);
     }
   });

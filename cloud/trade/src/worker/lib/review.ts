@@ -360,7 +360,7 @@ async function collectFacts(env: Env, config: BotConfig, broker: string, period:
     trades: {
       bought: side("buy") ?? "none",
       sold: side("sell") ?? "none",
-      refused_orders: refused.results.map((r) => ({ ...r, message: r.message?.slice(0, 160) })),
+      refused_orders: refused.results.map((r) => ({ ...r, message: r.message && withoutIds(r.message) })),
     },
     latest_monthly_change: card.change,
     run_so_far: {
@@ -397,6 +397,9 @@ async function movers(env: Env, userId: string, from: string | undefined, to: st
     hurt_most: moves.filter((m) => m.dollars < 0).slice(-5).reverse(),
   };
 }
+
+/** The broker's words, without anything that could be an account or order number. */
+const withoutIds = (s: string) => s.replace(/[0-9a-f-]{8,}/gi, "[number]").slice(0, 160);
 
 const round = (v: number) => Math.round(v * 100) / 100;
 
