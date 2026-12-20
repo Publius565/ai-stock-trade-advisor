@@ -14,7 +14,7 @@ const day = (date: string, close = "16:00", session_close = "2000"): CalendarDay
   date, open: "09:30", close, session_open: "0400", session_close,
 });
 const makeEnv = (extra: Partial<Env> = {}) =>
-  ({ DB: testDb(), APP_ID: "trade", SESSION_TTL_SECONDS: "3600", ...extra }) as Env;
+  ({ DB: testDb(), APP_ID: "trade", SESSION_TTL_SECONDS: "3600", ALLOW_SIMULATED: "true", ...extra }) as Env;
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -41,8 +41,10 @@ describe("paper-only guard", () => {
 });
 
 describe("broker choice", () => {
-  it("never falls back to invented prices when only one key is set", async () => {
-    expect(brokerName({})).toBe("mock");
+  it("uses invented prices only when asked to, never because a key is missing", async () => {
+    expect(() => brokerName({})).toThrow(/No Alpaca keys/);
+    expect(() => brokerName({ ALLOW_SIMULATED: "false" })).toThrow(/No Alpaca keys/);
+    expect(brokerName({ ALLOW_SIMULATED: "true" })).toBe("mock");
     expect(brokerName({ ALPACA_API_KEY: "k", ALPACA_SECRET_KEY: "s" })).toBe("alpaca");
     for (const half of [{ ALPACA_API_KEY: "k" }, { ALPACA_SECRET_KEY: "s" }, { ALPACA_API_KEY: "k", ALPACA_SECRET_KEY: "" }]) {
       await expect(createBroker(makeEnv(half), USER)).rejects.toThrow(/Set both/);
@@ -75,7 +77,7 @@ describe("API security", () => {
     const broken = { ...makeEnv(), DB: { prepare: () => { throw new Error("secret detail"); } } } as unknown as Env;
     const res = await createApp().request("/api/auth/login", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
       body: JSON.stringify({ email: "a@example.com", password: "x" }),
     }, broken);
     expect(res.status).toBe(500);
@@ -91,12 +93,14 @@ describe("API security", () => {
       "GET /api/auth/me", "GET /api/health", "POST /api/auth/login", "POST /api/auth/logout",
     ]);
     // app.all and app.mount look like middleware, so only the known middleware is allowed.
-    expect([...new Set(names.filter((n) => n.startsWith("ALL ")))].sort()).toEqual(["ALL /api/*", "ALL /api/bot/*"]);
+    expect([...new Set(names.filter((n) => n.startsWith("ALL ")))].sort()).toEqual([
+      "ALL /api/*", "ALL /api/bot/*", "ALL /api/broker/*", "ALL /api/orders", "ALL /api/positions", "ALL /api/quote/*", "ALL /api/scanner/*",
+    ]);
     const routes = app.routes.filter((r) => r.method !== "ALL" && !isPublic(`${r.method} ${r.path}`));
     expect(routes.length).toBeGreaterThan(15);
     for (const { method, path } of routes) {
       expect(path, "use a plain :name parameter").not.toMatch(/[{}?*]/);
-      const res = await app.request(path.replace(/:\w+/g, "x"), { method }, makeEnv());
+      const res = await app.request(path.replace(/:\w+/g, "x"), { method, headers: { "Sec-Fetch-Site": "same-origin" } }, makeEnv());
       expect(res.status, `${method} ${path}`).toBe(401);
     }
   });

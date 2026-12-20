@@ -90,7 +90,7 @@ describe("running it on the simulated broker", () => {
   const holdings = async (at: Date) => (await createBroker(env, USER, at)).getPositions();
 
   beforeEach(async () => {
-    env = { DB: testDb(), APP_ID: "trade", SESSION_TTL_SECONDS: "3600" } as Env;
+    env = { DB: testDb(), APP_ID: "trade", SESSION_TTL_SECONDS: "3600", ALLOW_SIMULATED: "true" } as Env;
     vi.useFakeTimers({ now: utc(FIRST, "14:00"), toFake: ["Date"] });
     await ensureStockList(env, utc(FIRST, "14:00"));
     expect(await startBot(env, USER, utc(FIRST, "14:00"), false)).toEqual({ ok: true });
@@ -445,12 +445,12 @@ describe("running it on the simulated broker", () => {
 
   it("serves the page, and stops two people trading one account", async () => {
     const login = await createApp().request("/api/auth/login", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "trader@example.com", password: "password123" }),
+      method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ email: "trader@example.com", password: "password123" }),
     }, env);
     const Cookie = login.headers.get("Set-Cookie")!.split(";")[0]!;
     const status: any = await (await createApp().request("/api/bot/status", { headers: { Cookie } }, env)).json();
     expect(status).toMatchObject({ broker: "mock", config: { enabled: 1 }, scorecard: { risk: "moderate", value: 100_000, last_day: null } });
-    const put = (body: object) => createApp().request("/api/profile", { method: "PUT", headers: { Cookie, "Content-Type": "application/json" }, body: JSON.stringify(body) }, env);
+    const put = (body: object) => createApp().request("/api/profile", { method: "PUT", headers: { Cookie, "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify(body) }, env);
     expect((await put({ max_position_pct: 10 })).status).toBe(400);
     expect((await put({ portfolio_value: 5 })).status).toBe(400);
     expect((await put({ risk_tolerance: "aggressive", max_position_pct: 0.05, portfolio_value: 50_000 })).status).toBe(200);

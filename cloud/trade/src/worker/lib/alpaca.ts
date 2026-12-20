@@ -45,6 +45,8 @@ export class AlpacaBroker implements Broker {
   async request<T>(url: string, init: RequestInit = {}, timeoutMs = TIMEOUT_MS): Promise<T> {
     const res = await fetch(url, {
       ...init,
+      // A redirect is an error here: never send the keys to another address.
+      redirect: "manual",
       headers: {
         "APCA-API-KEY-ID": this.apiKey,
         "APCA-API-SECRET-KEY": this.secretKey,

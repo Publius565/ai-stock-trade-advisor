@@ -9,7 +9,9 @@ export type AuthUser = {
 export type Risk = "conservative" | "moderate" | "aggressive";
 
 export type BotStatus = {
-  broker: string;
+  /** Null when the app has no usable keys; setup_problem says why. */
+  broker: string | null;
+  setup_problem?: string;
   profile: { risk_tolerance: Risk; max_position_pct: number; portfolio_value: number };
   config: {
     enabled: number;
@@ -92,7 +94,11 @@ export type BotReviews = {
   }>;
 };
 
+/** Sent when the server no longer accepts the session, so the app can ask for a sign-in. */
+export const SIGNED_OUT = "agent-green:signed-out";
+
 async function parseJson<T>(res: Response): Promise<T> {
+  if (res.status === 401) window.dispatchEvent(new Event(SIGNED_OUT));
   const data = (await res.json()) as T & { error?: string };
   if (!res.ok) {
     throw new Error((data as { error?: string }).error || res.statusText);
@@ -115,6 +121,10 @@ export const api = {
       method: "POST",
       credentials: "include",
     });
+    return parseJson<{ ok: boolean }>(res);
+  },
+  async logoutEverywhere() {
+    const res = await fetch("/api/sessions", { method: "DELETE", credentials: "include" });
     return parseJson<{ ok: boolean }>(res);
   },
   async me() {

@@ -54,6 +54,7 @@ export async function fetchMovers(
 
   const res = await fetch(
     `https://www.alphavantage.co/query?function=TOP_GAINERS_LOSERS&apikey=${encodeURIComponent(key)}`,
+    { redirect: "manual" },
   );
   if (!res.ok) throw new Error(`Alpha Vantage error ${res.status}`);
   const data = (await res.json()) as {

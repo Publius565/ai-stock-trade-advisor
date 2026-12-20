@@ -16,7 +16,7 @@
     "db:setup:local": "npm run db:migrate:local && npm run db:seed:local",
     "db:migrate:remote": "wrangler d1 migrations apply agent-green-db --remote",
     "user:create": "node scripts/create-user.mjs",
-    "deploy": "npm run check && npm run build:web && wrangler deploy",
+    "deploy": "npm run check && npm run build:web && node scripts/check-migrations.mjs && wrangler deploy",
     "types": "wrangler types",
     "check": "tsc --noEmit && vitest run"
   },

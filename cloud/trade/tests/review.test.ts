@@ -55,7 +55,7 @@ afterEach(() => {
 });
 
 async function setUp(extra: Partial<Env> = {}): Promise<Env> {
-  const env = { DB: testDb(), APP_ID: "trade", SESSION_TTL_SECONDS: "3600", ANTHROPIC_API_KEY: "test-key", ...extra } as Env;
+  const env = { DB: testDb(), APP_ID: "trade", SESSION_TTL_SECONDS: "3600", ANTHROPIC_API_KEY: "test-key", ALLOW_SIMULATED: "true", ...extra } as Env;
   await getConfig(env.DB, USER);
   await env.DB.prepare(`UPDATE trade_bot_config SET enabled = 1, run_broker = 'mock', run_started_at = ?, run_risk = 'moderate',
        run_max_position_pct = 0.1, run_capital = 100000, run_start_equity = 100000, run_start_spy = 600 WHERE user_id = ?`)
@@ -241,7 +241,7 @@ describe("daily review", () => {
     const env = await setUp();
     const get = async (email?: string) => {
       const login = email && (await createApp().request("/api/auth/login", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" },
         body: JSON.stringify({ email, password: "password123" }),
       }, env));
       const Cookie = (login && login.headers.get("Set-Cookie")?.split(";")[0]) || "";

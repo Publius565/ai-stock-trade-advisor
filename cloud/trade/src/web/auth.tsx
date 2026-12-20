@@ -6,13 +6,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { api, type AuthUser } from "./api";
+import { api, SIGNED_OUT, type AuthUser } from "./api";
 
 type AuthState = {
   user: AuthUser | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
-  logout: () => Promise<void>;
+  logout: (everywhere?: boolean) => Promise<void>;
   refresh: () => Promise<void>;
 };
 
@@ -37,13 +37,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void refresh();
   }, [refresh]);
 
+  useEffect(() => {
+    const signedOut = () => setUser(null);
+    window.addEventListener(SIGNED_OUT, signedOut);
+    return () => window.removeEventListener(SIGNED_OUT, signedOut);
+  }, []);
+
   const login = async (email: string, password: string) => {
     const { user } = await api.login(email, password);
     setUser(user);
   };
 
-  const logout = async () => {
-    await api.logout();
+  const logout = async (everywhere = false) => {
+    await (everywhere ? api.logoutEverywhere() : api.logout());
     setUser(null);
   };
 

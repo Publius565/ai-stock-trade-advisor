@@ -10,13 +10,13 @@ Needs Node 22 or newer. No Cloudflare account needed.
 
 ```bash
 npm install
-cp .dev.vars.example .dev.vars   # optional: add Alpaca PAPER keys
+cp .dev.vars.example .dev.vars   # then add Alpaca PAPER keys if you have them
 npm run db:setup:local
 npm run preview                  # http://127.0.0.1:8787
 npm test
 ```
 
-Without Alpaca keys the app uses a simulated broker with invented prices, and says so on screen.
+Without Alpaca keys the app stops, unless `.dev.vars` has `ALLOW_SIMULATED=true` as the example file does. It then uses a simulated broker with invented prices, and says so on screen. Never set that on the hosted app.
 
 | Local demo user | Password | Access |
 |---|---|---|
@@ -43,9 +43,20 @@ With Alpaca keys the bot always uses the real time. On the simulated broker you 
 - `src/worker/lib/news.ts`, `forecast.ts`: labelled headlines, and Claude's weekly forecasts on trial
 - `src/worker/lib/claude.ts`: the one place that calls Claude, with the spending limit
 - `src/worker/lib/watch.ts`: failure alerts, and when the review and stock list run
+- `src/worker/lib/security.ts`: checks on every request, input checks, the security log
 - `src/worker/lib/stocklist.ts`, `market.ts`: the monthly list of most-traded stocks, and the past prices behind it
 - `migrations/`: database schema
 - `src/web/`: the UI
+
+## Security
+
+Rules and the frameworks behind them are in the [security standard](../../docs/SECURITY_STANDARD.md).
+
+- **Sessions** end after 48 hours without use, and after 7 days in any case. "Log out everywhere" ends all of them. An open Bot page counts as use, a hidden tab does not.
+- **Changes** are accepted only from the app's own pages. A script that calls the API needs an `Origin` header with the app's address.
+- **Attempts** to sign in are limited to 10 a minute for each address. Hosted without that limit, sign-in is closed.
+- **Each sign-in** sends the owner an email, if email is set up.
+- **The log** has one line for each sign-in, failed sign-in, refusal, sign-out, profile change, bot start, stop or sell-out, and manual order. It never has passwords, tokens, keys or email addresses. Read it with `npx wrangler tail` or in the Cloudflare dashboard.
 
 ## Daily review
 
@@ -98,3 +109,7 @@ The app has its own database, `agent-green-db`. It no longer uses Publiusly's.
 7. `npm run user:create` to make your login. Never run the local seed file against the hosted database.
 
 The bot stays off until someone presses Start on the Bot page.
+
+### Update it
+
+Migrate first, then deploy, every time: `npm run db:migrate:remote`, then `npm run deploy`. New code on an old database can break sign-in, and with it the Stop button, while the bot keeps trading. `npm run deploy` checks this and refuses if a migration is missing.

@@ -1,4 +1,8 @@
-# Optional. Without these the app uses a simulated broker with invented prices.
+# Lets the app use a simulated broker with invented prices when no Alpaca keys are set.
+# For this computer only. Never set it on the hosted app.
+ALLOW_SIMULATED=true
+
+# Optional. With these the app uses your Alpaca paper account instead.
 # PAPER keys only. Any other ALPACA_BASE_URL makes the app refuse to start.
 # ALPACA_API_KEY=
 # ALPACA_SECRET_KEY=
@@ -9,3 +13,4 @@
 # Optional: a daily review written by Claude. Uses Claude Console credits.
 # ANTHROPIC_API_KEY=
 # REVIEW_EMAIL_FROM=
+# APP_URL=
