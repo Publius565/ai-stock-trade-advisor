@@ -12,6 +12,8 @@ export interface Env {
   ALPHA_VANTAGE_API_KEY?: string;
   /** Turns the daily review on. It is never used for trading. */
   ANTHROPIC_API_KEY?: string;
+  /** Cloudflare AI, for labelling news. */
+  AI?: Ai;
   REVIEW_EMAIL?: SendEmail;
   /** Sender address on a domain set up in Cloudflare Email Service. Without it, no email. */
   REVIEW_EMAIL_FROM?: string;

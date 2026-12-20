@@ -6,54 +6,74 @@ export type AuthUser = {
   permissions: Record<string, boolean | undefined>;
 };
 
-export type SessionScore = {
-  session: string;
-  round_trips: number;
-  wins: number;
-  gross_pnl: number;
-  cost: number;
-  net_pnl: number;
-};
+export type Risk = "conservative" | "moderate" | "aggressive";
 
 export type BotStatus = {
   broker: string;
-  /** Sessions the bot trades; the free data plan leaves two out. */
-  traded_sessions: string[];
+  profile: { risk_tolerance: Risk; max_position_pct: number; portfolio_value: number };
   config: {
     enabled: number;
-    symbols: string[];
-    max_position_usd: number;
-    max_open_positions: number;
-    max_orders_per_day: number;
-    pass_mark_pct: number | null;
+    selling_out: number;
     last_tick_at: number | null;
     last_session: string | null;
     last_error: string | null;
   };
   scorecard: {
     started_at: number;
-    /** The run has reached its planned six weeks: the bot sells up and turns itself off. */
-    complete: boolean;
+    risk: Risk;
     capital: number;
-    open_positions: number;
-    total: Omit<SessionScore, "session">;
+    value: number;
+    net_pnl: number;
     net_pct: number;
-    benchmark_pct: number | null;
-    max_drawdown: number;
-    sessions: SessionScore[];
-    /** Null means the run has to beat holding SPY. */
-    pass_mark_pct: number | null;
-    passing: boolean | null;
+    /** The comparison below is as of this close. */
+    last_day: string | null;
+    close_pct: number | null;
+    spy_pct: number | null;
+    list_pct: number | null;
+    ahead_of_spy: boolean | null;
+    max_drawdown_pct: number;
+    trading_days: number;
+    normal: { low_pct: number; high_pct: number } | null;
+    past_test: { per_year_pct: number; worst_drop_pct: number };
+    change: { as_of: string; trade_day: string; status: "selling" | "buying" | "done"; note: string | null } | null;
   } | null;
-  decisions: Array<{
-    decided_at: number;
-    session: string;
-    symbol: string;
-    action: string;
-    reason: string;
-    bid: number | null;
-    ask: number | null;
-  }>;
+  decisions: Array<{ id: number; decided_at: number; symbol: string; action: string; reason: string }>;
+};
+
+export type Research = {
+  claude: ClaudeTrial;
+  simulated: boolean;
+  newest: { as_of: string; status: "building" | "ready" | "failed"; error: string | null } | null;
+  list: {
+    as_of: string;
+    last_day: string;
+    items: Array<{
+      rank: number;
+      symbol: string;
+      name: string;
+      dollars_traded: number;
+      close: number;
+      average_200: number;
+      momentum: number;
+      momentum_rank: number;
+    }>;
+  } | null;
+};
+
+export type ClaudeTrial = {
+  enabled: boolean;
+  problem: string | null;
+  record: {
+    weeks: number;
+    scored: number;
+    right_pct: number | null;
+    claimed_pct: number | null;
+    picks_pct: number | null;
+    list_pct: number | null;
+  };
+  made_day: string | null;
+  forecasts: Array<{ symbol: string; beat_pct: number; reason: string }>;
+  news: { stored: number; labelled: number };
 };
 
 export type BotReviews = {
@@ -67,8 +87,8 @@ export type BotReviews = {
     trade_date: string;
     simulated: boolean;
     emailed: boolean;
-    figures: { checks: number; buys: number; sells: number; net_change: number; run_net: number };
-    review: { headline: string; what_it_did: string[]; why_it_held_back: string[]; anything_odd: string[] };
+    figures: { holdings: number; buys: number; sells: number; net_change: number; run_net: number; run_pct: number; spy_pct: number | null };
+    review: { headline: string; what_moved_it: string[]; what_it_did: string[]; anything_odd: string[] };
   }>;
 };
 
@@ -202,17 +222,20 @@ export const api = {
     });
     return parseJson<BotStatus>(res);
   },
+  async getResearch() {
+    const res = await fetch("/api/research", { credentials: "include" });
+    return parseJson<Research>(res);
+  },
   async getReviews() {
     const res = await fetch("/api/bot/reviews", { credentials: "include" });
     return parseJson<BotReviews>(res);
   },
-  async saveBotSettings(settings: Record<string, unknown>) {
-    const res = await fetch("/api/bot/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      credentials: "include",
-      body: JSON.stringify(settings),
-    });
+  async sellOut() {
+    const res = await fetch("/api/bot/sell-out", { method: "POST", credentials: "include" });
+    return parseJson<{ ok: boolean }>(res);
+  },
+  async keepStocks() {
+    const res = await fetch("/api/bot/keep-stocks", { method: "POST", credentials: "include" });
     return parseJson<{ ok: boolean }>(res);
   },
   async startBot(newRun: boolean) {

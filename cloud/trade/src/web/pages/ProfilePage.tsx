@@ -40,10 +40,7 @@ export function ProfilePage() {
   return (
     <div>
       <h2 className="page-title">Profile</h2>
-      <p className="page-lead">Risk settings for paper trading.</p>
-      <p className="notice">
-        The bot does not use these settings. Its stocks and limits are on the Bot page.
-      </p>
+      <p className="page-lead">The bot follows these settings. A change takes effect when you start a new run.</p>
       <form className="panel" onSubmit={(e) => void onSubmit(e)}>
         <label htmlFor="risk">Risk tolerance</label>
         <select
@@ -53,10 +50,13 @@ export function ProfilePage() {
             setProfile({ ...profile, risk_tolerance: e.target.value })
           }
         >
-          <option value="conservative">Conservative</option>
-          <option value="moderate">Moderate</option>
-          <option value="aggressive">Aggressive</option>
+          <option value="conservative">Conservative: rising stocks only</option>
+          <option value="moderate">Moderate: half rising, half strongest</option>
+          <option value="aggressive">Aggressive: the 20 strongest only</option>
         </select>
+        <p className="muted small">
+          On past prices from 2017 to 2026, the worst falls were about 19%, 37% and 55%. Future ones can be larger.
+        </p>
         <label htmlFor="goals">Investment goals</label>
         <textarea
           id="goals"
@@ -68,24 +68,24 @@ export function ProfilePage() {
         />
         <div className="grid-2">
           <div>
-            <label htmlFor="maxpos">Max position %</label>
+            <label htmlFor="maxpos">Most in one stock (%)</label>
             <input
               id="maxpos"
               type="number"
-              step="0.01"
-              min="0.01"
-              max="1"
-              value={profile.max_position_pct}
+              step="1"
+              min="1"
+              max="100"
+              value={Math.round(profile.max_position_pct * 100)}
               onChange={(e) =>
                 setProfile({
                   ...profile,
-                  max_position_pct: Number(e.target.value),
+                  max_position_pct: Number(e.target.value) / 100,
                 })
               }
             />
           </div>
           <div>
-            <label htmlFor="pv">Portfolio value</label>
+            <label htmlFor="pv">Amount to invest ($)</label>
             <input
               id="pv"
               type="number"
