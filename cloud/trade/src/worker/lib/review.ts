@@ -24,6 +24,8 @@ const PENDING_SECONDS = 10 * 60;
 const LONGEST_PERIOD_SECONDS = 7 * 86400;
 const MAX_ORDERS_LISTED = 120;
 const EMAIL_RETRY_SECONDS = 12 * 3600;
+/** 4 PM Eastern Time. */
+const CLOSE_MINUTES = 16 * 60;
 
 export type Review = {
   headline: string;
@@ -474,9 +476,11 @@ export function reviewMail(row: Omit<StoredReview, "id">): Mail {
   const r = JSON.parse(row.review_json) as Review;
   const simulated = row.broker === "mock";
   const result = `${sign(f.net_change)}${usd(f.net_change)}`;
-  const since = easternTime(new Date(row.period_start * 1000)).date;
+  const start = easternTime(new Date(row.period_start * 1000));
   // After a missed review the figures cover more than one day, so do not say "today".
-  const span = weekdaysAfter(since, row.trade_date) > 1 ? `since ${shortDate(since)}` : "today";
+  // A period normally starts after a close. One that starts earlier, with a new run, covers that day too.
+  const first = start.minutes < CLOSE_MINUTES ? start.date : addDays(start.date, 1);
+  const span = weekdays(first, row.trade_date) > 1 ? `since ${shortDate(start.date)}` : "today";
   return {
     subject: `${result} ${span} · Agent Green, ${shortDate(row.trade_date)}${simulated ? " (simulated)" : ""}`,
     tone: "good",
@@ -511,9 +515,10 @@ function shortDate(date: string, weekday = false): string {
   });
 }
 
-function weekdaysAfter(from: string, to: string): number {
+/** Counts both ends. */
+function weekdays(from: string, to: string): number {
   let n = 0;
-  for (let d = addDays(from, 1); d <= to; d = addDays(d, 1)) {
+  for (let d = from; d <= to; d = addDays(d, 1)) {
     if (![0, 6].includes(new Date(`${d}T12:00:00Z`).getUTCDay())) n++;
   }
   return n;
