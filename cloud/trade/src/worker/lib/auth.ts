@@ -4,7 +4,7 @@ import { newId, randomToken, sha256Hex, verifyPassword } from "./crypto";
 const DUMMY_HASH = `186a0:${"00".repeat(16)}:${"00".repeat(32)}`;
 
 /** A session ends this long after its last use, and in any case after SESSION_TTL_SECONDS. */
-const IDLE_SECONDS = 48 * 3600;
+const IDLE_SECONDS = 12 * 3600;
 /** How often use is written down, to save database writes. */
 const SEEN_EVERY_SECONDS = 5 * 60;
 

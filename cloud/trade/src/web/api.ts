@@ -97,6 +97,33 @@ export type BotReviews = {
 /** Sent when the server no longer accepts the session, so the app can ask for a sign-in. */
 export const SIGNED_OUT = "agent-green:signed-out";
 
+/** An action that Cloudflare Access turned away. While set, nothing reloads the page, so the message stays. */
+let notDone: string | null = null;
+
+/**
+ * Every request to the app. With X-Requested-With, Cloudflare Access answers 401 when its own
+ * sign-in has run out, instead of redirecting. The app marks its own answers with X-Agent-Green.
+ */
+async function send(path: string, init: RequestInit = {}): Promise<Response> {
+  const res = await fetch(path, { ...init, headers: { ...init.headers, "X-Requested-With": "XMLHttpRequest" } });
+  if (res.status !== 401 || res.headers.has("X-Agent-Green")) return res;
+  // A press of Stop must never vanish in a reload: say that it did not happen.
+  if (init.method && init.method !== "GET") {
+    notDone = "Not done: your Cloudflare sign-in has ended. Reload the page, then try again.";
+  }
+  if (notDone) throw new Error(notDone);
+  reloadForAccess();
+  throw new Error("Your Cloudflare sign-in has ended. Reload the page.");
+}
+
+/** Only a full page load can show the Access sign-in. Once a minute at most, so it can never loop. */
+function reloadForAccess() {
+  const last = Number(sessionStorage.getItem("access-reload") ?? 0);
+  if (Date.now() - last < 60_000) return;
+  sessionStorage.setItem("access-reload", String(Date.now()));
+  window.location.reload();
+}
+
 async function parseJson<T>(res: Response): Promise<T> {
   if (res.status === 401) window.dispatchEvent(new Event(SIGNED_OUT));
   const data = (await res.json()) as T & { error?: string };
@@ -108,7 +135,7 @@ async function parseJson<T>(res: Response): Promise<T> {
 
 export const api = {
   async login(email: string, password: string) {
-    const res = await fetch("/api/auth/login", {
+    const res = await send("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
@@ -117,26 +144,26 @@ export const api = {
     return parseJson<{ user: AuthUser }>(res);
   },
   async logout() {
-    const res = await fetch("/api/auth/logout", {
+    const res = await send("/api/auth/logout", {
       method: "POST",
       credentials: "include",
     });
     return parseJson<{ ok: boolean }>(res);
   },
   async logoutEverywhere() {
-    const res = await fetch("/api/sessions", { method: "DELETE", credentials: "include" });
+    const res = await send("/api/sessions", { method: "DELETE", credentials: "include" });
     return parseJson<{ ok: boolean }>(res);
   },
   async me() {
-    const res = await fetch("/api/auth/me", { credentials: "include" });
+    const res = await send("/api/auth/me", { credentials: "include" });
     return parseJson<{ user: AuthUser }>(res);
   },
   async getProfile() {
-    const res = await fetch("/api/profile", { credentials: "include" });
+    const res = await send("/api/profile", { credentials: "include" });
     return parseJson<{ profile: Record<string, unknown> }>(res);
   },
   async putProfile(profile: Record<string, unknown>) {
-    const res = await fetch("/api/profile", {
+    const res = await send("/api/profile", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
@@ -145,11 +172,11 @@ export const api = {
     return parseJson<{ ok: boolean }>(res);
   },
   async getWatchlists() {
-    const res = await fetch("/api/watchlists", { credentials: "include" });
+    const res = await send("/api/watchlists", { credentials: "include" });
     return parseJson<{ watchlists: Array<Record<string, unknown>> }>(res);
   },
   async addSymbol(watchlistId: string, symbol: string) {
-    const res = await fetch(`/api/watchlists/${watchlistId}/symbols`, {
+    const res = await send(`/api/watchlists/${watchlistId}/symbols`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
@@ -158,14 +185,14 @@ export const api = {
     return parseJson<{ id: string }>(res);
   },
   async removeSymbol(watchlistId: string, symbol: string) {
-    const res = await fetch(
+    const res = await send(
       `/api/watchlists/${watchlistId}/symbols/${encodeURIComponent(symbol)}`,
       { method: "DELETE", credentials: "include" },
     );
     return parseJson<{ ok: boolean }>(res);
   },
   async scanMovers() {
-    const res = await fetch("/api/scanner/movers", {
+    const res = await send("/api/scanner/movers", {
       method: "POST",
       credentials: "include",
     });
@@ -181,18 +208,18 @@ export const api = {
     }>(res);
   },
   async connectBroker() {
-    const res = await fetch("/api/broker/connect", {
+    const res = await send("/api/broker/connect", {
       method: "POST",
       credentials: "include",
     });
     return parseJson<{ account: Record<string, unknown> }>(res);
   },
   async getAccount() {
-    const res = await fetch("/api/broker/account", { credentials: "include" });
+    const res = await send("/api/broker/account", { credentials: "include" });
     return parseJson<{ account: Record<string, unknown> }>(res);
   },
   async getOrders() {
-    const res = await fetch("/api/orders", { credentials: "include" });
+    const res = await send("/api/orders", { credentials: "include" });
     return parseJson<{ orders: Array<Record<string, unknown>> }>(res);
   },
   async placeOrder(body: {
@@ -202,7 +229,7 @@ export const api = {
     order_type?: "market" | "limit";
     limit_price?: number;
   }) {
-    const res = await fetch("/api/orders", {
+    const res = await send("/api/orders", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
@@ -211,14 +238,14 @@ export const api = {
     return parseJson<{ order: Record<string, unknown> }>(res);
   },
   async getPositions() {
-    const res = await fetch("/api/positions", { credentials: "include" });
+    const res = await send("/api/positions", { credentials: "include" });
     return parseJson<{
       positions: Array<Record<string, unknown>>;
       source: string;
     }>(res);
   },
   async getQuote(symbol: string) {
-    const res = await fetch(`/api/quote/${encodeURIComponent(symbol)}`, {
+    const res = await send(`/api/quote/${encodeURIComponent(symbol)}`, {
       credentials: "include",
     });
     return parseJson<{
@@ -227,29 +254,29 @@ export const api = {
     }>(res);
   },
   async getBot(tradesOnly: boolean) {
-    const res = await fetch(`/api/bot/status${tradesOnly ? "?trades=1" : ""}`, {
+    const res = await send(`/api/bot/status${tradesOnly ? "?trades=1" : ""}`, {
       credentials: "include",
     });
     return parseJson<BotStatus>(res);
   },
   async getResearch() {
-    const res = await fetch("/api/research", { credentials: "include" });
+    const res = await send("/api/research", { credentials: "include" });
     return parseJson<Research>(res);
   },
   async getReviews() {
-    const res = await fetch("/api/bot/reviews", { credentials: "include" });
+    const res = await send("/api/bot/reviews", { credentials: "include" });
     return parseJson<BotReviews>(res);
   },
   async sellOut() {
-    const res = await fetch("/api/bot/sell-out", { method: "POST", credentials: "include" });
+    const res = await send("/api/bot/sell-out", { method: "POST", credentials: "include" });
     return parseJson<{ ok: boolean }>(res);
   },
   async keepStocks() {
-    const res = await fetch("/api/bot/keep-stocks", { method: "POST", credentials: "include" });
+    const res = await send("/api/bot/keep-stocks", { method: "POST", credentials: "include" });
     return parseJson<{ ok: boolean }>(res);
   },
   async startBot(newRun: boolean) {
-    const res = await fetch("/api/bot/start", {
+    const res = await send("/api/bot/start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "include",
@@ -258,7 +285,7 @@ export const api = {
     return parseJson<{ ok: boolean }>(res);
   },
   async stopBot() {
-    const res = await fetch("/api/bot/stop", {
+    const res = await send("/api/bot/stop", {
       method: "POST",
       credentials: "include",
     });

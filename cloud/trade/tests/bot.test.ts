@@ -54,7 +54,7 @@ describe("broker choice", () => {
 
 describe("API security", () => {
   it("redirects plain HTTP to HTTPS everywhere but on this computer", async () => {
-    const env = makeEnv({ ASSETS: { fetch: async () => new Response("page") } as unknown as Fetcher });
+    const env = makeEnv({ ACCESS_REQUIRED: "false", ASSETS: { fetch: async () => new Response("page") } as unknown as Fetcher });
     const get = (url: string) => worker.fetch(new Request(url), env, {} as ExecutionContext);
     for (const path of ["/", "/bot?x=1", "/api/health"]) {
       const res = await get(`http://app.example.com${path}`);

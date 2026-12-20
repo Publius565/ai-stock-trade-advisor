@@ -14,3 +14,4 @@ ALLOW_SIMULATED=true
 # ANTHROPIC_API_KEY=
 # REVIEW_EMAIL_FROM=
 # APP_URL=
+# Hosted only: ACCESS_TEAM_DOMAIN and ACCESS_AUD. The app does not check them on this computer.
