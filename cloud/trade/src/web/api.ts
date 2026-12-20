@@ -32,6 +32,8 @@ export type BotStatus = {
   };
   scorecard: {
     started_at: number;
+    /** The run has reached its planned six weeks. */
+    complete: boolean;
     capital: number;
     open_positions: number;
     total: Omit<SessionScore, "session">;
@@ -50,6 +52,22 @@ export type BotStatus = {
     reason: string;
     bid: number | null;
     ask: number | null;
+  }>;
+};
+
+export type BotReviews = {
+  enabled: boolean;
+  email_enabled: boolean;
+  spent_usd: number;
+  cap_usd: number;
+  problem: string | null;
+  reviews: Array<{
+    id: string;
+    trade_date: string;
+    simulated: boolean;
+    emailed: boolean;
+    figures: { checks: number; buys: number; sells: number; net_change: number; run_net: number };
+    review: { headline: string; what_it_did: string[]; why_it_held_back: string[]; anything_odd: string[] };
   }>;
 };
 
@@ -182,6 +200,10 @@ export const api = {
       credentials: "include",
     });
     return parseJson<BotStatus>(res);
+  },
+  async getReviews() {
+    const res = await fetch("/api/bot/reviews", { credentials: "include" });
+    return parseJson<BotReviews>(res);
   },
   async saveBotSettings(settings: Record<string, unknown>) {
     const res = await fetch("/api/bot/settings", {

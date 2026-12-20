@@ -20,6 +20,8 @@ const ENTRY_SHARE = 1 / 2;
 export const MAX_SYMBOLS = 12;
 /** Keeps one tick inside D1's free limit of 50 queries. The rest go out on the next tick. */
 const MAX_ORDERS_PER_TICK = 8;
+/** The planned length of a run. The bot keeps going; the Bot page says it is time to judge it. */
+const RUN_SECONDS = 6 * 7 * 86400;
 const LOCK_SECONDS = 240;
 const STALE_ORDER_SECONDS = 8 * 60;
 
@@ -117,10 +119,11 @@ export async function runTick(env: Env, userId: string, at: Date): Promise<TickR
   await db
     .prepare(
       `UPDATE trade_bot_config
-       SET locked_until = 0, last_tick_at = ?, last_session = COALESCE(?, last_session), last_error = ?
+       SET locked_until = 0, last_tick_at = ?, last_session = COALESCE(?, last_session), last_error = ?,
+           failing_since = CASE WHEN ? THEN COALESCE(failing_since, ?) END
        WHERE user_id = ?`,
     )
-    .bind(nowSec, result.session, result.error ?? null, userId)
+    .bind(nowSec, result.session, result.error ?? null, result.error ? 1 : 0, nowSec, userId)
     .run();
   return result;
 }
@@ -450,6 +453,7 @@ export async function getScorecard(db: D1Database, config: BotConfig) {
   return {
     started_at: config.run_started_at,
     last_at: last?.at ?? null,
+    complete: last != null && last.at - config.run_started_at >= RUN_SECONDS,
     broker: config.run_broker,
     capital,
     fills: fills.length,
@@ -505,7 +509,7 @@ export async function startBot(
   await db
     .prepare(
       `UPDATE trade_bot_config
-       SET enabled = 1, run_broker = ?, run_started_at = ?, last_error = NULL, updated_at = ?
+       SET enabled = 1, run_broker = ?, run_started_at = ?, last_error = NULL, failing_since = NULL, updated_at = ?
        WHERE user_id = ?`,
     )
     .bind(broker.name, startedAt, nowSec, userId)
