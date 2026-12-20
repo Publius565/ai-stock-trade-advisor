@@ -40,7 +40,8 @@ With Alpaca keys the bot always uses the real time. On the simulated broker you 
 - `src/worker/lib/alpaca.ts`, `mock.ts`: real paper broker, simulated broker
 - `src/worker/lib/orders.ts`: stores, sends and follows up orders
 - `src/worker/lib/review.ts`: the daily review written by Claude
-- `src/worker/lib/watch.ts`: failure alerts, and when the review runs
+- `src/worker/lib/watch.ts`: failure alerts, and when the review and stock list run
+- `src/worker/lib/stocklist.ts`, `market.ts`: the monthly list of most-traded stocks, and the past prices behind it
 - `migrations/`: database schema
 - `src/web/`: the UI
 

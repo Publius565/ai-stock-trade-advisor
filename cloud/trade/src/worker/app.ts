@@ -23,6 +23,7 @@ import {
   syncPositions,
 } from "./lib/orders";
 import { getReviews } from "./lib/review";
+import { getResearch } from "./lib/stocklist";
 import { fetchMovers } from "./lib/scanner";
 
 type Variables = { user: AuthUser };
@@ -425,6 +426,8 @@ export function createApp() {
       .all();
     return c.json({ positions: rows.results, source });
   });
+
+  app.get("/api/research", async (c) => c.json(await getResearch(c.env)));
 
   app.use("/api/bot/*", async (c, next) => {
     if (!requirePermission(c.get("user"), "paper_trade")) {

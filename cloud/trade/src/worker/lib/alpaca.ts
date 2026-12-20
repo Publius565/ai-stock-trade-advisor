@@ -42,7 +42,7 @@ export class AlpacaBroker implements Broker {
     private dataPlan: "basic" | "plus" = "basic",
   ) {}
 
-  private async request<T>(url: string, init: RequestInit = {}): Promise<T> {
+  async request<T>(url: string, init: RequestInit = {}, timeoutMs = TIMEOUT_MS): Promise<T> {
     const res = await fetch(url, {
       ...init,
       headers: {
@@ -50,7 +50,7 @@ export class AlpacaBroker implements Broker {
         "APCA-API-SECRET-KEY": this.secretKey,
         "Content-Type": "application/json",
       },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const text = await res.text();
     let data: unknown = null;
