@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/worker/app";
+import worker from "../src/worker/index";
 import { AlpacaBroker } from "../src/worker/lib/alpaca";
 import { getConfig, getScorecard, parseSettings, recentDecisions, runTick, saveSettings, startBot, stopBot } from "../src/worker/lib/bot";
 import { assertPaperOnly, brokerName, createBroker, tradedSessions, type Quote } from "../src/worker/lib/broker";
@@ -53,6 +54,18 @@ describe("broker choice", () => {
 });
 
 describe("API security", () => {
+  it("redirects plain HTTP to HTTPS everywhere but on this computer", async () => {
+    const env = makeEnv({ ASSETS: { fetch: async () => new Response("page") } as unknown as Fetcher });
+    const get = (url: string) => worker.fetch(new Request(url), env, {} as ExecutionContext);
+    for (const path of ["/", "/bot?x=1", "/api/health"]) {
+      const res = await get(`http://app.example.com${path}`);
+      expect(res.status, path).toBe(308);
+      expect(res.headers.get("Location")).toBe(`https://app.example.com${path}`);
+      expect((await get(`https://app.example.com${path}`)).status, path).toBe(200);
+      expect((await get(`http://127.0.0.1:8787${path}`)).status, path).toBe(200);
+    }
+  });
+
   it("sends security headers and is never cached", async () => {
     const res = await createApp().request("/api/bot/status", {}, makeEnv());
     expect(res.status).toBe(401);
