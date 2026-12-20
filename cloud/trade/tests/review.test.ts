@@ -117,6 +117,15 @@ describe("daily review", () => {
     }
   });
 
+  it("strips numbers that could identify the account from the broker's messages", async () => {
+    const env = await setUp();
+    await env.DB.prepare(`UPDATE trade_orders SET status = 'rejected', message = 'account 8f3a2b1c-77aa-4f7e-9d7b-1234567890ab: insufficient qty (requested: 3, available: 2)' WHERE side = 'sell'`).run();
+    await reviewDay(env, USER, AT);
+    const body = JSON.stringify(calls[0]!.body);
+    expect(body).toContain("account [number]: insufficient qty (requested: 3, available: 2)");
+    expect(body).not.toContain("8f3a2b1c");
+  });
+
   it("changes nothing about the bot, its orders or its log", async () => {
     const env = await setUp();
     const snapshot = async () =>

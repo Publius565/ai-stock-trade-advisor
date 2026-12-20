@@ -7,6 +7,9 @@ ALTER TABLE trade_bot_config ADD COLUMN run_start_equity REAL;
 ALTER TABLE trade_bot_config ADD COLUMN run_start_spy REAL;
 ALTER TABLE trade_bot_config ADD COLUMN selling_out INTEGER NOT NULL DEFAULT 0;
 
+-- A run of the earlier strategy must not carry on under this one.
+UPDATE trade_bot_config SET enabled = 0;
+
 -- One row each time the portfolio is changed: what it should hold, and how far it got.
 CREATE TABLE IF NOT EXISTS strategy_changes (
   id TEXT PRIMARY KEY NOT NULL,
@@ -19,7 +22,6 @@ CREATE TABLE IF NOT EXISTS strategy_changes (
   finished_at INTEGER,
   status TEXT NOT NULL CHECK (status IN ('selling', 'buying', 'done')),
   plan_json TEXT NOT NULL,
-  list_index REAL NOT NULL,
   note TEXT,
   UNIQUE (user_id, broker, run_started_at, as_of),
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE

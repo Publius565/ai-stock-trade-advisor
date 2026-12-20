@@ -9,6 +9,7 @@ import {
   getProfile,
   getScorecard,
   hasEnded,
+  keepStocks,
   recentDecisions,
   sellOut,
   startBot,
@@ -455,6 +456,11 @@ export function createApp() {
 
   app.post("/api/bot/sell-out", async (c) => {
     const result = await sellOut(c.env, c.get("user").id, new Date());
+    return result.ok ? c.json(result) : c.json({ error: result.error }, 409);
+  });
+
+  app.post("/api/bot/keep-stocks", async (c) => {
+    const result = await keepStocks(c.env, c.get("user").id, new Date());
     return result.ok ? c.json(result) : c.json({ error: result.error }, 409);
   });
 

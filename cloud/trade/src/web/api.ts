@@ -234,6 +234,10 @@ export const api = {
     const res = await fetch("/api/bot/sell-out", { method: "POST", credentials: "include" });
     return parseJson<{ ok: boolean }>(res);
   },
+  async keepStocks() {
+    const res = await fetch("/api/bot/keep-stocks", { method: "POST", credentials: "include" });
+    return parseJson<{ ok: boolean }>(res);
+  },
   async startBot(newRun: boolean) {
     const res = await fetch("/api/bot/start", {
       method: "POST",

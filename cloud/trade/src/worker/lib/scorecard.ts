@@ -44,23 +44,36 @@ export async function recordDay(env: Env, scheduledAt: Date, market?: Market): P
 
     const change = await db
       .prepare(
-        `SELECT trade_day, plan_json, list_index FROM strategy_changes
+        `SELECT trade_day, plan_json FROM strategy_changes
          WHERE user_id = ? AND broker = ? AND run_started_at = ? AND as_of <> 'exit' ORDER BY created_at DESC LIMIT 1`,
       )
       .bind(...key)
-      .first<{ trade_day: string; plan_json: string; list_index: number }>();
+      .first<{ trade_day: string; plan_json: string }>();
     if (!change) continue;
     // Everything on that month's list, whether it was bought or not.
-    const listed = (JSON.parse(change.plan_json) as PlanLine[]).filter((l) => l.reason !== "no longer on the list").map((l) => l.symbol);
-    const closes = await (market ?? createMarket(env)).getCloses([BENCHMARK, ...listed], change.trade_day, date, "split");
+    const listed = (JSON.parse(change.plan_json) as PlanLine[]).filter((l) => l.reason !== "no longer on the list");
+    const recorded = await db
+      .prepare(
+        `SELECT day, list_pct FROM strategy_days
+         WHERE user_id = ? AND broker = ? AND run_started_at = ? AND day <= ? AND list_pct IS NOT NULL ORDER BY day DESC LIMIT 1`,
+      )
+      .bind(...key, change.trade_day)
+      .first<{ day: string; list_pct: number }>();
+    // Measured from the last day on record, so no day's return is lost between two lists. Before
+    // there is one, from the prices when the first portfolio was planned.
+    const from = recorded?.day ?? change.trade_day;
+    const closes = await (market ?? createMarket(env)).getCloses([BENCHMARK, ...listed.map((l) => l.symbol)], from, date, "split");
     const spy = closes[BENCHMARK]?.at(-1);
     if (spy?.date !== date) throw new Error(`No closing price for ${BENCHMARK} on ${date} yet`);
-    const growth = listed.flatMap((s) => {
-      const c = closes[s];
+    const growth = listed.flatMap((l) => {
+      const c = closes[l.symbol];
+      const base = recorded ? (c?.[0]?.date === from ? c[0].close : undefined) : l.price;
       // A stock that has stopped trading keeps its last price.
-      return c?.length && c[0]!.date === change.trade_day ? [c.at(-1)!.close / c[0]!.close] : [];
+      return c?.length && base ? [c.at(-1)!.close / base] : [];
     });
-    const list = growth.length ? change.list_index * (growth.reduce((t, x) => t + x, 0) / growth.length) : null;
+    const list = growth.length
+      ? (1 + (recorded?.list_pct ?? 0) / 100) * (growth.reduce((t, x) => t + x, 0) / growth.length)
+      : null;
 
     const { equity } = await broker.getAccount();
     if (equity == null) throw new Error("The broker did not report the account's value");
