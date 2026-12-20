@@ -10,18 +10,27 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   },
+  // Agent Green's own database. It used to point at Publiusly's production database;
+  // never put that binding back. Add "database_id" when the remote one is created.
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "publiusly-db",
-      // Shared Publiusly production identity D1
-      "database_id": "715e2233-fcf1-45c7-a38a-e6d84aed5da0",
+      "database_name": "agent-green-db",
       "migrations_dir": "migrations"
     }
   ],
+  // The bot ticks every 5 minutes and does nothing while the market is closed.
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "ratelimits": [
+    { "name": "LOGIN_LIMITER", "namespace_id": "48213", "simple": { "limit": 10, "period": 60 } }
+  ],
+  "observability": { "enabled": true },
+  "workers_dev": false,
+  "preview_urls": false,
   "vars": {
     "APP_ID": "trade",
     "SESSION_TTL_SECONDS": "604800"
   }
-  // Secrets (set via wrangler secret / .dev.vars): SESSION_SECRET, ALPACA_API_KEY, ALPACA_SECRET_KEY, ALPHA_VANTAGE_API_KEY
+  // Secrets (set via wrangler secret / .dev.vars): ALPACA_API_KEY, ALPACA_SECRET_KEY, ALPHA_VANTAGE_API_KEY
+  // Optional: ALPACA_DATA_PLAN ("basic" or "plus")
 }

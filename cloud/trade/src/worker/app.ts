@@ -2,8 +2,24 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import type { AuthUser, Env, TradeProfile } from "./types";
 import { AuthService, requirePermission } from "./lib/auth";
-import { createBroker } from "./lib/broker";
+import {
+  currentSession,
+  getConfig,
+  getScorecard,
+  parseSettings,
+  saveSettings,
+  startBot,
+  stopBot,
+} from "./lib/bot";
+import { assertPaperOnly, createBroker } from "./lib/broker";
 import { newId } from "./lib/crypto";
+import {
+  orderProblem,
+  roundPrice,
+  submitOrder,
+  syncOrders,
+  syncPositions,
+} from "./lib/orders";
 import { fetchMovers } from "./lib/scanner";
 
 type Variables = { user: AuthUser };
@@ -11,6 +27,17 @@ type AppEnv = { Bindings: Env; Variables: Variables };
 
 export function createApp() {
   const app = new Hono<AppEnv>();
+
+  // Nothing works, not even login, if the broker is pointed at real money.
+  app.use("/api/*", async (c, next) => {
+    assertPaperOnly(c.env);
+    return next();
+  });
+
+  app.onError((e, c) => {
+    console.error(JSON.stringify({ event: "api_error", path: c.req.path, message: e.message }));
+    return c.json({ error: e.message }, 500);
+  });
 
   app.get("/api/health", (c) =>
     c.json({ ok: true, app: "trade-advisor", env: "local-mvp" }),
@@ -20,6 +47,14 @@ export function createApp() {
     const body = await c.req.json<{ email?: string; password?: string }>();
     if (!body.email || !body.password) {
       return c.json({ error: "email and password required" }, 400);
+    }
+    if (c.env.LOGIN_LIMITER) {
+      const { success } = await c.env.LOGIN_LIMITER.limit({
+        key: c.req.header("CF-Connecting-IP") ?? "local",
+      });
+      if (!success) {
+        return c.json({ error: "Too many attempts. Try again in a minute." }, 429);
+      }
     }
     const auth = new AuthService(c.env);
     const result = await auth.login(body.email, body.password);
@@ -229,12 +264,18 @@ export function createApp() {
   });
 
   app.post("/api/scanner/movers", async (c) => {
-    const data = await fetchMovers(c.env);
-    return c.json(data);
+    try {
+      return c.json(await fetchMovers(c.env, c.get("user").id));
+    } catch (e) {
+      return c.json(
+        { error: e instanceof Error ? e.message : "scan failed" },
+        502,
+      );
+    }
   });
 
   app.post("/api/broker/connect", async (c) => {
-    const broker = createBroker(c.env);
+    const broker = await createBroker(c.env, c.get("user").id);
     try {
       const account = await broker.connect();
       return c.json({ account });
@@ -247,7 +288,7 @@ export function createApp() {
   });
 
   app.get("/api/broker/account", async (c) => {
-    const broker = createBroker(c.env);
+    const broker = await createBroker(c.env, c.get("user").id);
     try {
       const account = await broker.getAccount();
       return c.json({ account });
@@ -259,16 +300,33 @@ export function createApp() {
     }
   });
 
+  app.get("/api/quote/:symbol", async (c) => {
+    const now = new Date();
+    const symbol = c.req.param("symbol").toUpperCase();
+    const broker = await createBroker(c.env, c.get("user").id, now);
+    const { session } = await currentSession(broker, now);
+    const quote = (await broker.getQuotes([symbol], session))[symbol] ?? null;
+    return c.json({ symbol, session, quote, source: broker.name });
+  });
+
   app.get("/api/orders", async (c) => {
     const user = c.get("user");
+    const broker = await createBroker(c.env, user.id);
+    let warning: string | undefined;
+    try {
+      await syncOrders(c.env.DB, broker, user.id, unixNow());
+    } catch (e) {
+      warning = `Showing stored orders: ${e instanceof Error ? e.message : "broker unavailable"}`;
+    }
     const rows = await c.env.DB.prepare(
       `SELECT id, user_id, symbol, side, order_type, quantity, limit_price, status,
-              broker, broker_order_id, filled_price, filled_at, created_at
-       FROM trade_orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 100`,
+              broker, broker_order_id, filled_price, filled_quantity, filled_at,
+              created_at, source, session, message
+       FROM trade_orders WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 100`,
     )
       .bind(user.id)
       .all();
-    return c.json({ orders: rows.results || [] });
+    return c.json({ orders: rows.results, warning });
   });
 
   app.post("/api/orders", async (c) => {
@@ -283,9 +341,10 @@ export function createApp() {
       quantity?: number;
       limit_price?: number;
     }>();
-    if (!body.symbol || !body.side || !body.quantity || body.quantity <= 0) {
+    const symbol = body.symbol?.trim().toUpperCase();
+    if (!symbol || !body.side || !Number.isInteger(body.quantity) || body.quantity! <= 0) {
       return c.json(
-        { error: "symbol, side, and positive quantity required" },
+        { error: "symbol, side, and a whole positive quantity required" },
         400,
       );
     }
@@ -293,100 +352,107 @@ export function createApp() {
       return c.json({ error: "side must be buy or sell" }, 400);
     }
     const orderType = body.order_type || "market";
+    if (!["market", "limit"].includes(orderType)) {
+      return c.json({ error: "order_type must be market or limit" }, 400);
+    }
     if (
       orderType === "limit" &&
-      (body.limit_price == null || body.limit_price <= 0)
+      (typeof body.limit_price !== "number" || !(body.limit_price > 0))
     ) {
       return c.json({ error: "limit_price required for limit orders" }, 400);
     }
 
-    const broker = createBroker(c.env);
-    const result = await broker.placeOrder({
-      symbol: body.symbol,
+    const now = new Date();
+    const broker = await createBroker(c.env, user.id, now);
+    const { session } = await currentSession(broker, now);
+    const problem = orderProblem(session, orderType);
+    if (problem) return c.json({ error: problem }, 400);
+
+    const order = await submitOrder(c.env.DB, broker, {
+      userId: user.id,
+      symbol,
       side: body.side,
-      order_type: orderType,
-      quantity: body.quantity,
-      limit_price: body.limit_price ?? null,
+      orderType,
+      quantity: body.quantity!,
+      limitPrice: orderType === "limit" ? roundPrice(body.limit_price!) : null,
+      session,
+      source: "manual",
+      now: unixNow(),
     });
-
-    const orderId = newId("ord");
-    const status =
-      result.status === "filled"
-        ? "filled"
-        : result.status === "rejected"
-          ? "rejected"
-          : "submitted";
-    const filledAt = status === "filled" ? Math.floor(Date.now() / 1000) : null;
-
-    await c.env.DB.prepare(
-      `INSERT INTO trade_orders (
-         id, user_id, symbol, side, order_type, quantity, limit_price, status,
-         broker, broker_order_id, filled_price, filled_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unixepoch(), unixepoch())`,
-    )
-      .bind(
-        orderId,
-        user.id,
-        body.symbol.toUpperCase(),
-        body.side,
-        orderType,
-        body.quantity,
-        body.limit_price ?? null,
-        status,
-        result.broker,
-        result.broker_order_id,
-        result.filled_price,
-        filledAt,
-      )
-      .run();
-
-    if (status === "filled" && result.filled_price != null) {
-      await upsertPosition(
-        c.env.DB,
-        user.id,
-        body.symbol.toUpperCase(),
-        body.side,
-        body.quantity,
-        result.filled_price,
-      );
+    if (order.status === "rejected") {
+      return c.json({ error: order.message ?? "Order rejected", order }, 400);
     }
-
-    return c.json(
-      {
-        order: {
-          id: orderId,
-          status,
-          broker: result.broker,
-          broker_order_id: result.broker_order_id,
-          filled_price: result.filled_price,
-          message: result.message,
-        },
-      },
-      status === "rejected" ? 400 : 201,
-    );
+    return c.json({ order }, 201);
   });
 
   app.get("/api/positions", async (c) => {
     const user = c.get("user");
-    const broker = createBroker(c.env);
-
-    const dbRows = await c.env.DB.prepare(
+    const broker = await createBroker(c.env, user.id);
+    let source = broker.name;
+    try {
+      await syncPositions(c.env.DB, broker, user.id, unixNow());
+    } catch {
+      source = "last stored copy, broker unavailable";
+    }
+    const rows = await c.env.DB.prepare(
       `SELECT id, user_id, symbol, quantity, avg_entry_price, current_price
        FROM trade_positions WHERE user_id = ? ORDER BY symbol`,
     )
       .bind(user.id)
       .all();
+    return c.json({ positions: rows.results, source });
+  });
 
-    if (broker.name === "alpaca") {
-      try {
-        const live = await broker.getPositions();
-        return c.json({ positions: live, source: "alpaca" });
-      } catch {
-        /* fall through */
-      }
+  app.use("/api/bot/*", async (c, next) => {
+    if (!requirePermission(c.get("user"), "paper_trade")) {
+      return c.json({ error: "Missing permission: paper_trade" }, 403);
     }
+    return next();
+  });
 
-    return c.json({ positions: dbRows.results || [], source: "db" });
+  app.get("/api/bot/status", async (c) => {
+    const user = c.get("user");
+    const config = await getConfig(c.env.DB, user.id);
+    const [scorecard, decisions] = await Promise.all([
+      getScorecard(c.env.DB, config),
+      c.env.DB.prepare(
+        `SELECT decided_at, session, symbol, action, reason, bid, ask, broker
+         FROM trade_decisions
+         WHERE user_id = ? AND (? = 0 OR action IN ('buy', 'sell'))
+         ORDER BY id DESC LIMIT 100`,
+      )
+        .bind(user.id, c.req.query("trades") === "1" ? 1 : 0)
+        .all(),
+    ]);
+    return c.json({
+      config,
+      broker: c.env.ALPACA_API_KEY && c.env.ALPACA_SECRET_KEY ? "alpaca" : "mock",
+      scorecard,
+      decisions: decisions.results,
+    });
+  });
+
+  app.put("/api/bot/settings", async (c) => {
+    const user = c.get("user");
+    const settings = parseSettings(await c.req.json());
+    if (typeof settings === "string") return c.json({ error: settings }, 400);
+    const config = await getConfig(c.env.DB, user.id);
+    if (config.enabled) {
+      return c.json({ error: "Stop the bot before changing its settings" }, 409);
+    }
+    await saveSettings(c.env.DB, user.id, settings);
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/bot/start", async (c) => {
+    const body = await c.req.json<{ new_run?: boolean }>();
+    const result = await startBot(c.env, c.get("user").id, new Date(), body.new_run === true);
+    return result.ok ? c.json(result) : c.json({ error: result.error }, 409);
+  });
+
+  app.post("/api/bot/stop", async (c) => {
+    await stopBot(c.env, c.get("user").id, new Date());
+    return c.json({ ok: true });
   });
 
   app.notFound(async (c) => {
@@ -405,65 +471,8 @@ async function resolveUser(c: Context<AppEnv>): Promise<AuthUser | null> {
   return auth.resolveSession(token);
 }
 
-async function upsertPosition(
-  db: D1Database,
-  userId: string,
-  symbol: string,
-  side: "buy" | "sell",
-  quantity: number,
-  price: number,
-): Promise<void> {
-  const existing = await db
-    .prepare(
-      `SELECT id, quantity, avg_entry_price FROM trade_positions
-       WHERE user_id = ? AND symbol = ?`,
-    )
-    .bind(userId, symbol)
-    .first<{ id: string; quantity: number; avg_entry_price: number }>();
-
-  if (side === "buy") {
-    if (!existing) {
-      await db
-        .prepare(
-          `INSERT INTO trade_positions
-             (id, user_id, symbol, quantity, avg_entry_price, current_price, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, unixepoch())`,
-        )
-        .bind(newId("pos"), userId, symbol, quantity, price, price)
-        .run();
-      return;
-    }
-    const qty = existing.quantity + quantity;
-    const avg =
-      (existing.avg_entry_price * existing.quantity + price * quantity) / qty;
-    await db
-      .prepare(
-        `UPDATE trade_positions
-         SET quantity = ?, avg_entry_price = ?, current_price = ?, updated_at = unixepoch()
-         WHERE id = ?`,
-      )
-      .bind(qty, avg, price, existing.id)
-      .run();
-    return;
-  }
-
-  if (!existing) return;
-  const remaining = existing.quantity - quantity;
-  if (remaining <= 0) {
-    await db
-      .prepare(`DELETE FROM trade_positions WHERE id = ?`)
-      .bind(existing.id)
-      .run();
-  } else {
-    await db
-      .prepare(
-        `UPDATE trade_positions
-         SET quantity = ?, current_price = ?, updated_at = unixepoch()
-         WHERE id = ?`,
-      )
-      .bind(remaining, price, existing.id)
-      .run();
-  }
+function unixNow(): number {
+  return Math.floor(Date.now() / 1000);
 }
 
 export default createApp();

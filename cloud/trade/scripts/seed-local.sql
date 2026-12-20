@@ -1,4 +1,5 @@
--- Local seed for wrangler D1 only. NEVER run against remote publiusly-db.
+-- Local seed for wrangler D1 only. NEVER run against the hosted database:
+-- these demo passwords are public.
 -- Password for both users: password123
 -- Hash = Publiusly PBKDF2-SHA256 (see scripts/generate-seed-hash.mjs)
 

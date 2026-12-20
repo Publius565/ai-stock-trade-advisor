@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hashPassword, verifyPassword } from "../src/worker/lib/crypto";
-import { MockBroker } from "../src/worker/lib/broker";
+import { MockBroker } from "../src/worker/lib/mock";
 import { requirePermission } from "../src/worker/lib/auth";
 import type { AuthUser } from "../src/worker/types";
 

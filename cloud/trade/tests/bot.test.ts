@@ -1,0 +1,309 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createApp } from "../src/worker/app";
+import { AlpacaBroker } from "../src/worker/lib/alpaca";
+import { getConfig, getScorecard, parseSettings, runTick, saveSettings, startBot, stopBot } from "../src/worker/lib/bot";
+import { assertPaperOnly, createBroker, type Quote } from "../src/worker/lib/broker";
+import { MockBroker } from "../src/worker/lib/mock";
+import { orderProblem, roundPrice, submitOrder, syncOrders } from "../src/worker/lib/orders";
+import { maxDrawdown, scoreFills, type FillRow } from "../src/worker/lib/scorecard";
+import { classifySession, type CalendarDay } from "../src/worker/lib/session";
+import { evaluate, type StrategyInput } from "../src/worker/lib/strategy";
+import type { Env } from "../src/worker/types";
+import { testDb } from "./d1";
+
+const USER = "user_trader_001";
+const day = (date: string, close = "16:00", session_close = "2000"): CalendarDay => ({
+  date, open: "09:30", close, session_open: "0400", session_close,
+});
+const makeEnv = (extra: Partial<Env> = {}) =>
+  ({ DB: testDb(), APP_ID: "trade", SESSION_TTL_SECONDS: "3600", ...extra }) as Env;
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("paper-only guard", () => {
+  it("accepts only the paper endpoint", () => {
+    expect(() => assertPaperOnly({})).not.toThrow();
+    expect(() => assertPaperOnly({ ALPACA_BASE_URL: "https://paper-api.alpaca.markets/" })).not.toThrow();
+    for (const url of [
+      "https://api.alpaca.markets",
+      "http://paper-api.alpaca.markets",
+      "https://paper-api.alpaca.markets.evil.com",
+      "https://paper-api.alpaca.markets@api.alpaca.markets",
+      "https://api.alpaca.markets/paper-api.alpaca.markets",
+      "nonsense",
+    ]) {
+      expect(() => assertPaperOnly({ ALPACA_BASE_URL: url }), url).toThrow(/Refusing to start/);
+    }
+  });
+
+  it("blocks every API route, including health", async () => {
+    const res = await createApp().request("/api/health", {}, makeEnv({ ALPACA_BASE_URL: "https://api.alpaca.markets" }));
+    expect(res.status).toBe(500);
+  });
+});
+
+describe("sessions", () => {
+  // Christmas week 2026: Thursday 24th closes early, Friday 25th is a holiday.
+  const calendar = [day("2026-12-21"), day("2026-12-22"), day("2026-12-23"), day("2026-12-24", "13:00", "1700"), day("2026-12-28")];
+  const at = (iso: string) => classifySession(new Date(iso), calendar);
+
+  it.each([
+    ["2026-12-22T00:59:00Z", "after_hours", "2026-12-21"],
+    ["2026-12-22T01:00:00Z", "overnight", "2026-12-22"],
+    ["2026-12-22T08:59:00Z", "overnight", "2026-12-22"],
+    ["2026-12-22T09:00:00Z", "pre_market", "2026-12-22"],
+    ["2026-12-22T14:30:00Z", "regular", "2026-12-22"],
+    ["2026-12-22T21:00:00Z", "after_hours", "2026-12-22"],
+    ["2026-12-21T01:00:00Z", "overnight", "2026-12-21"], // Sunday 8 PM
+    ["2026-12-20T18:00:00Z", "closed", "2026-12-20"], // Sunday 1 PM
+    ["2026-12-24T18:00:00Z", "after_hours", "2026-12-24"], // early close
+    ["2026-12-24T22:00:00Z", "closed", "2026-12-24"],
+    ["2026-12-25T01:00:00Z", "closed", "2026-12-25"], // no overnight into a holiday
+  ])("%s is %s", (iso, session, tradeDate) => {
+    expect(at(iso)).toMatchObject({ session, tradeDate });
+  });
+
+  it("handles daylight saving time", () => {
+    expect(classifySession(new Date("2026-07-06T13:30:00Z"), [day("2026-07-06")]).session).toBe("regular");
+  });
+
+  it("winds down only before a break", () => {
+    expect(at("2026-12-24T17:29:00Z").closingSoon).toBe(false);
+    expect(at("2026-12-24T17:30:00Z").closingSoon).toBe(true);
+    expect(at("2026-12-22T20:45:00Z").closingSoon).toBe(false);
+  });
+});
+
+describe("strategy", () => {
+  const now = 1_800_000_000;
+  const quote = (mid: number, half = 0.01, age = 0): Quote => ({ bid: mid - half, ask: mid + half, at: (now - age) * 1000 });
+  const run = (x: Partial<StrategyInput>) =>
+    evaluate({ now, quote: quote(100), average: 100, samples: 24, position: null, lastSellAt: null, closingSoon: false, ...x });
+  const position = { quantity: 5, entryPrice: 100, openedAt: now - 600 };
+
+  it("buys a dip and nothing smaller", () => {
+    expect(run({ quote: quote(99.5) }).action).toBe("buy");
+    expect(run({ quote: quote(99.7) }).action).toBe("hold");
+  });
+  it("refuses to buy on thin data, wide spread, cooldown or wind-down", () => {
+    const dip = quote(99.5);
+    expect(run({ quote: dip, samples: 11 }).action).toBe("hold");
+    expect(run({ quote: quote(99.5, 0.2) }).action).toBe("skip");
+    expect(run({ quote: dip, lastSellAt: now - 60 }).action).toBe("skip");
+    expect(run({ quote: dip, closingSoon: true }).action).toBe("skip");
+  });
+  it("never uses a missing or stale quote", () => {
+    expect(run({ quote: undefined })).toMatchObject({ action: "skip", mid: null });
+    expect(run({ quote: quote(99, 0.01, 900), position })).toMatchObject({ action: "skip", mid: null });
+  });
+  it("exits on recovery, stop loss, time and wind-down", () => {
+    expect(run({ position, quote: quote(99.6) }).action).toBe("hold");
+    expect(run({ position, quote: quote(100.3) }).action).toBe("hold");
+    expect(run({ position, quote: quote(100.4) }).reason).toMatch(/recovered/);
+    expect(run({ position, quote: quote(98.4) }).reason).toMatch(/stop loss/);
+    expect(run({ position: { ...position, openedAt: now - 8 * 3600 }, quote: quote(99.6) }).action).toBe("sell");
+    expect(run({ position, quote: quote(99.6), closingSoon: true }).action).toBe("sell");
+  });
+});
+
+describe("scorecard", () => {
+  const fill = (x: Partial<FillRow>): FillRow => ({
+    symbol: "SPY", side: "buy", quantity: 10, price: 100, bid: 99.9, ask: 100.1, session: "overnight", at: 1, ...x,
+  });
+
+  it("charges half the spread per fill and credits the opening session", () => {
+    const { sessions, total, openLots } = scoreFills(
+      [fill({}), fill({ side: "sell", price: 101, bid: 101, ask: 101.02, session: "regular", at: 2 })], {},
+    );
+    const overnight = sessions.find((s) => s.session === "overnight")!;
+    expect(overnight.gross_pnl).toBeCloseTo(10);
+    expect(overnight.cost).toBeCloseTo(10 * 0.1 + 10 * 0.01);
+    expect(overnight.wins).toBe(1);
+    expect(total.net_pnl).toBeCloseTo(8.9);
+    expect(sessions.find((s) => s.session === "regular")!.net_pnl).toBe(0);
+    expect(openLots).toHaveLength(0);
+  });
+  it("values open positions at the latest price", () => {
+    const { total, openLots } = scoreFills([fill({}), fill({ side: "sell", quantity: 4, at: 2 })], { SPY: 98 });
+    expect(openLots[0]!.quantity).toBe(6);
+    expect(total.gross_pnl).toBeCloseTo(-12);
+  });
+  it("measures the largest drawdown", () => {
+    expect(maxDrawdown([5, 10, -2, 4, 20, 15])).toBe(12);
+    expect(maxDrawdown([-3, -1])).toBe(3);
+  });
+});
+
+describe("order rules", () => {
+  it("only takes limit orders outside regular hours", () => {
+    expect(orderProblem("overnight", "market")).toMatch(/limit/);
+    expect(orderProblem("overnight", "limit")).toBeNull();
+    expect(orderProblem("regular", "market")).toBeNull();
+    expect(orderProblem("closed", "limit")).toMatch(/closed/);
+  });
+  it("rounds to allowed price steps", () => {
+    expect(roundPrice(123.456)).toBe(123.46);
+    expect(roundPrice(0.123456)).toBe(0.1235);
+  });
+});
+
+describe("Alpaca", () => {
+  const broker = new AlpacaBroker("key", "secret");
+  const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+
+  it("sends overnight orders to the paper endpoint as extended-hours limits", async () => {
+    const fetchMock = vi.fn(async () => reply(200, { id: "a1", status: "accepted", filled_qty: "0", filled_avg_price: null }));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await broker.placeOrder({
+      symbol: "SPY", side: "buy", order_type: "limit", quantity: 1, limit_price: 600.12, extended_hours: true, client_order_id: "ord_1",
+    });
+    expect(r.status).toBe("submitted");
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://paper-api.alpaca.markets/v2/orders");
+    expect(JSON.parse(init.body as string)).toEqual({
+      symbol: "SPY", qty: "1", side: "buy", type: "limit", time_in_force: "day", limit_price: "600.12", extended_hours: true, client_order_id: "ord_1",
+    });
+  });
+
+  it("uses the free overnight feed and drops one-sided quotes", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply(200, { quotes: { SPY: { t: "2026-12-22T02:00:00Z", bp: 600, ap: 600.2 }, QQQ: { t: "2026-12-22T02:00:00Z", bp: 0, ap: 500 } } }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(Object.keys(await broker.getQuotes(["SPY", "QQQ"], "overnight"))).toEqual(["SPY"]);
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toContain("feed=overnight");
+  });
+
+  it("keeps an unanswered order and finds it again later", async () => {
+    const db = testDb();
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("timeout"); }));
+    const o = await submitOrder(db, broker, {
+      userId: USER, symbol: "SPY", side: "buy", orderType: "limit", quantity: 3, limitPrice: 600, session: "overnight", source: "bot", now: 1000,
+    });
+    expect(o.status).toBe("pending");
+    const fetchMock = vi.fn(async () => reply(200, { id: "a1", status: "filled", filled_qty: "3", filled_avg_price: "599.9" }));
+    vi.stubGlobal("fetch", fetchMock);
+    await syncOrders(db, broker, USER, 1300);
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toContain(`client_order_id=${o.id}`);
+    expect(await db.prepare("SELECT status, filled_quantity, filled_price, broker_order_id FROM trade_orders").first())
+      .toMatchObject({ status: "filled", filled_quantity: 3, filled_price: 599.9, broker_order_id: "a1" });
+  });
+
+  it("cancels a bot order left unfilled, and keeps partial fills", async () => {
+    const db = testDb();
+    const calls: string[] = [];
+    let status = "new";
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      calls.push(`${init.method ?? "GET"} ${new URL(url).pathname}`);
+      if (init.method === "DELETE") { status = "canceled"; return new Response(null, { status: 204 }); }
+      return reply(200, { id: "a1", status, filled_qty: "1", filled_avg_price: "600" });
+    }));
+    await submitOrder(db, broker, {
+      userId: USER, symbol: "SPY", side: "buy", orderType: "limit", quantity: 3, limitPrice: 600, session: "overnight", source: "bot", now: 1000,
+    });
+    await syncOrders(db, broker, USER, 1600, 480);
+    expect(calls).toContain("DELETE /v2/orders/a1");
+    await syncOrders(db, broker, USER, 1900, 480);
+    expect(await db.prepare("SELECT status, filled_quantity FROM trade_orders").first()).toMatchObject({ status: "cancelled", filled_quantity: 1 });
+  });
+});
+
+describe("the loop, on the simulated broker", () => {
+  const start = new Date("2026-12-21T01:00:00Z"); // Sunday 8 PM ET
+  const count = async (env: Env, sql: string) => (await env.DB.prepare(sql).first<{ n: number }>())!.n;
+  const runFor = async (env: Env, from: Date, hours: number) => {
+    for (let i = 0; i < hours * 12; i++) {
+      const r = await runTick(env, USER, new Date(from.getTime() + i * 300_000));
+      expect(r.error).toBeUndefined();
+    }
+  };
+  let env: Env;
+  beforeEach(async () => {
+    env = makeEnv();
+    expect(await startBot(env, USER, start, false)).toEqual({ ok: true });
+  });
+
+  it("runs a full day through all four sessions within its limits", async () => {
+    await runFor(env, start, 24);
+    const sessions = await env.DB.prepare("SELECT session, COUNT(*) AS n FROM trade_decisions GROUP BY session").all<{ session: string; n: number }>();
+    expect(Object.fromEntries(sessions.results.map((r) => [r.session, r.n]))).toEqual({
+      overnight: 96 * 10, pre_market: 66 * 10, regular: 78 * 10, after_hours: 48 * 10,
+    });
+    const orders = await count(env, "SELECT COUNT(*) AS n FROM trade_orders");
+    expect(orders).toBeGreaterThan(4);
+    expect(orders).toBeLessThanOrEqual(80);
+    const entries = await env.DB.prepare("SELECT session, COUNT(*) AS n FROM trade_orders WHERE side = 'buy' GROUP BY session").all<{ session: string; n: number }>();
+    expect(entries.results).toHaveLength(4); // every session got to trade
+    expect(Math.max(...entries.results.map((r) => r.n))).toBeLessThanOrEqual(10);
+    expect(await count(env, "SELECT COUNT(*) AS n FROM trade_orders WHERE status <> 'filled'")).toBe(0);
+    expect(await count(env, "SELECT COUNT(*) AS n FROM trade_orders WHERE quantity * limit_price > 2000.01 AND side = 'buy'")).toBe(0);
+    expect(await count(env, "SELECT COUNT(*) AS n FROM trade_decisions WHERE action IN ('buy','sell') AND order_id IS NULL")).toBe(0);
+
+    const card = (await getScorecard(env.DB, await getConfig(env.DB, USER)))!;
+    expect(card.total.net_pnl).toBeCloseTo(card.total.gross_pnl - card.total.cost);
+    expect(card.sessions.reduce((t, s) => t + s.net_pnl, 0)).toBeCloseTo(card.total.net_pnl);
+    expect(card.benchmark_pct).not.toBeNull();
+    // The stored trades must explain the account's own balance.
+    const account = await (await createBroker(env, USER, new Date(start.getTime() + (24 * 12 - 1) * 300_000))).getAccount();
+    expect(account.equity! - 100_000).toBeCloseTo(card.total.gross_pnl, 0);
+  });
+
+  it("holds no positions over the weekend", async () => {
+    await runFor(env, start, 5 * 24 + 12);
+    expect(await count(env, "SELECT COUNT(*) AS n FROM trade_orders")).toBeGreaterThan(4);
+    expect(await count(env, "SELECT COUNT(*) AS n FROM trade_positions")).toBe(0);
+  });
+
+  it("stops at the daily order limit and still has orders left to exit", async () => {
+    await env.DB.prepare("UPDATE trade_bot_config SET max_orders_per_day = 16").run();
+    await runFor(env, start, 24);
+    expect(await count(env, "SELECT COUNT(*) AS n FROM trade_orders")).toBeLessThanOrEqual(16);
+    expect(await count(env, "SELECT COUNT(*) AS n FROM trade_decisions WHERE reason LIKE 'sell: daily order limit%'")).toBe(0);
+  });
+
+  it("sends nothing after the kill switch", async () => {
+    await runFor(env, start, 2);
+    await stopBot(env, USER, new Date(start.getTime() + 2 * 3600_000));
+    const before = await count(env, "SELECT COUNT(*) AS n FROM trade_orders");
+    await runFor(env, new Date(start.getTime() + 2 * 3600_000), 12);
+    expect(await count(env, "SELECT COUNT(*) AS n FROM trade_orders")).toBe(before);
+  });
+
+  it("skips a tick while another is running", async () => {
+    await env.DB.prepare("UPDATE trade_bot_config SET locked_until = unixepoch() + 100").run();
+    expect(await runTick(env, USER, start)).toMatchObject({ decisions: 0, note: "previous tick still running" });
+  });
+
+  it("refuses to carry a simulated run over to the real broker", async () => {
+    const r = await runTick({ ...env, ALPACA_API_KEY: "k", ALPACA_SECRET_KEY: "s" }, USER, start);
+    expect(r.error).toMatch(/begin a new run/);
+  });
+});
+
+describe("settings", () => {
+  const good = { symbols: ["spy", "SPY", "aapl"], max_position_usd: 500, max_open_positions: 2, max_orders_per_day: 10, pass_mark_pct: null };
+  it("cleans and checks input", async () => {
+    const s = parseSettings(good);
+    expect(s).toMatchObject({ symbols: ["SPY", "AAPL"] });
+    expect(parseSettings({ ...good, max_position_usd: 1e9 })).toMatch(/Position size/);
+    expect(parseSettings({ ...good, symbols: ["A&B"] })).toMatch(/tickers/);
+    const db = testDb();
+    await getConfig(db, USER);
+    await saveSettings(db, USER, s as Exclude<typeof s, string>);
+    expect((await getConfig(db, USER)).symbols).toEqual(["SPY", "AAPL"]);
+  });
+});
+
+describe("simulated broker", () => {
+  it("remembers earlier fills, so a position can be sold", async () => {
+    const env = makeEnv();
+    const now = new Date("2026-12-22T16:00:00Z");
+    const order = { userId: USER, symbol: "AAPL", orderType: "market" as const, quantity: 2, limitPrice: null, session: "regular" as const, source: "manual" as const, now: 1 };
+    expect((await submitOrder(env.DB, await createBroker(env, USER, now), { ...order, side: "buy" })).status).toBe("filled");
+    expect((await submitOrder(env.DB, await createBroker(env, USER, now), { ...order, side: "sell" })).status).toBe("filled");
+    expect(await (await createBroker(env, USER, now)).getPositions()).toEqual([]);
+  });
+  it("leaves an unreachable limit open", async () => {
+    const r = await new MockBroker().placeOrder({ symbol: "AAPL", side: "buy", order_type: "limit", quantity: 1, limit_price: 1 });
+    expect(r.status).toBe("submitted");
+  });
+});
