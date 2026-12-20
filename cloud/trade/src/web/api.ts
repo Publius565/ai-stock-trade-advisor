@@ -32,7 +32,7 @@ export type BotStatus = {
   };
   scorecard: {
     started_at: number;
-    /** The run has reached its planned six weeks. */
+    /** The run has reached its planned six weeks: the bot sells up and turns itself off. */
     complete: boolean;
     capital: number;
     open_positions: number;
@@ -41,6 +41,7 @@ export type BotStatus = {
     benchmark_pct: number | null;
     max_drawdown: number;
     sessions: SessionScore[];
+    /** Null means the run has to beat holding SPY. */
     pass_mark_pct: number | null;
     passing: boolean | null;
   } | null;
