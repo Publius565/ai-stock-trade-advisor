@@ -534,6 +534,88 @@ describe("the loop, on the simulated broker", () => {
     expect(await count(env, "SELECT COUNT(*) AS n FROM trade_positions")).toBe(0);
   });
 
+  describe("after six weeks", () => {
+    const WEEKS_6 = 42 * 86_400_000;
+    const end = new Date(start.getTime() + WEEKS_6); // also a Sunday, 8 PM ET
+    const enabled = async () => (await getConfig(env.DB, USER)).enabled;
+    const tickAt = (ms: number) => runTick(env, USER, new Date(end.getTime() + ms));
+
+    it("sells what it holds, buys nothing, and turns itself off", async () => {
+      await giveLots(["AAPL", "MSFT"]);
+      const before = await count(env, "SELECT COUNT(*) AS n FROM trade_orders WHERE side = 'buy'");
+      expect(await tickAt(0)).toMatchObject({ orders: 2, error: undefined });
+      expect(await enabled()).toBe(1); // the last sales still have to be followed up
+      expect(await tickAt(300_000)).toMatchObject({ orders: 0, note: "run finished" });
+      expect(await enabled()).toBe(0);
+      expect(await count(env, "SELECT COUNT(*) AS n FROM trade_decisions WHERE action = 'sell' AND reason LIKE 'the run is over%'")).toBe(2);
+      expect(await count(env, "SELECT COUNT(*) AS n FROM trade_orders WHERE side = 'buy'")).toBe(before);
+      expect((await getScorecard(env.DB, await getConfig(env.DB, USER)))!).toMatchObject({ complete: true, open_positions: 0 });
+      expect(await tickAt(600_000)).toMatchObject({ decisions: 0, note: "stopped" });
+    });
+
+    it("keeps going until then", async () => {
+      expect((await tickAt(-600_000 - 3 * 86_400_000)).note).toBeUndefined();
+      expect(await enabled()).toBe(1);
+    });
+
+    it("waits for an open order before turning off", async () => {
+      await env.DB.prepare(
+        `INSERT INTO trade_orders (id, user_id, broker, symbol, side, order_type, quantity, status, source, created_at, updated_at)
+         VALUES ('late', ?, 'mock', 'AAPL', 'sell', 'limit', 1, 'pending', 'bot', ?, ?)`,
+      ).bind(USER, end.getTime() / 1000 - 30, end.getTime() / 1000 - 30).run();
+      expect((await tickAt(0)).note).toBeUndefined();
+      expect(await enabled()).toBe(1);
+      await env.DB.prepare("UPDATE trade_orders SET status = 'cancelled' WHERE id = 'late'").run();
+      expect((await tickAt(300_000)).note).toBe("run finished");
+    });
+
+    it("is not held open by shares sold by hand", async () => {
+      await giveLots(["AAPL"]);
+      await submitOrder(env.DB, await createBroker(env, USER, start), {
+        userId: USER, symbol: "AAPL", side: "sell", orderType: "market", quantity: 2, limitPrice: null, session: "regular", source: "manual", now: start.getTime() / 1000 + 1,
+      });
+      expect((await tickAt(0)).note).toBe("run finished");
+    });
+
+    it("cannot be resumed once finished, only started again", async () => {
+      await tickAt(0);
+      expect(await enabled()).toBe(0);
+      const later = new Date(end.getTime() + 3600_000);
+      expect(await startBot(env, USER, later, false)).toMatchObject({ ok: false, error: expect.stringMatching(/finished/) });
+      expect(await startBot(env, USER, later, true)).toEqual({ ok: true });
+      expect((await tickAt(3600_000 + 300_000)).note).toBeUndefined();
+      expect(await enabled()).toBe(1);
+    });
+
+    it("can be resumed to sell what a hand-stopped run still holds", async () => {
+      await giveLots(["AAPL"]);
+      await stopBot(env, USER, end);
+      expect(await startBot(env, USER, end, false)).toEqual({ ok: true });
+      await tickAt(0);
+      expect((await tickAt(300_000)).note).toBe("run finished");
+      expect(await count(env, "SELECT COUNT(*) AS n FROM trade_positions")).toBe(0);
+    });
+  });
+
+  it("has to beat SPY unless a fixed pass mark is set", async () => {
+    const t = start.getTime() / 1000;
+    const prices = (last: number) => env.DB.batch([
+      env.DB.prepare("DELETE FROM trade_bot_equity"),
+      ...[[t, 100], [t + 300, last]].map(([at, price]) =>
+        env.DB.prepare("INSERT INTO trade_bot_equity (user_id, broker, at, session, net_pnl, benchmark_price) VALUES (?, 'mock', ?, 'regular', 0, ?)").bind(USER, at, price)),
+    ]);
+    const passing = async () => (await getScorecard(env.DB, await getConfig(env.DB, USER)))!.passing;
+    expect(await passing()).toBeNull(); // no SPY price yet
+    await prices(101);
+    expect(await passing()).toBe(false); // made 0%, SPY made 1%
+    await prices(100);
+    expect(await passing()).toBe(false); // level is not beating it
+    await prices(99);
+    expect(await passing()).toBe(true);
+    await env.DB.prepare("UPDATE trade_bot_config SET pass_mark_pct = 2").run();
+    expect(await passing()).toBe(false);
+  });
+
   it("sends nothing after the kill switch", async () => {
     await runFor(env, start, 2);
     await stopBot(env, USER, new Date(start.getTime() + 2 * 3600_000));
