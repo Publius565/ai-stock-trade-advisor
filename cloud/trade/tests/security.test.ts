@@ -99,23 +99,23 @@ describe("the session cookie", () => {
 });
 
 describe("sessions end", () => {
-  it("after 48 hours without use", async () => {
+  it("after 12 hours without use", async () => {
     const cookie = await signIn();
-    after(47);
+    after(11);
     expect(await me(cookie)).toBe(200); // counts as use
-    after(47);
+    after(11);
     expect(await me(cookie)).toBe(200);
-    after(49);
+    after(13);
     expect(await me(cookie)).toBe(401);
   });
 
   it("after 7 days, however much they are used", async () => {
     const cookie = await signIn();
-    for (let h = 24; h < 168; h += 24) {
-      after(24);
+    for (let h = 10; h < 168; h += 10) {
+      after(10);
       expect(await me(cookie), `${h} hours`).toBe(200);
     }
-    after(25);
+    after(10);
     expect(await me(cookie)).toBe(401);
   });
 

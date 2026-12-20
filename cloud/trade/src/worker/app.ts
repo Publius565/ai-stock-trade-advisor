@@ -64,6 +64,7 @@ export function createApp() {
     async (c, next) => {
       await next();
       c.header("Cache-Control", "no-store");
+      c.header("X-Agent-Green", "1"); // so the page can tell the app's answers from Cloudflare Access's
     },
   );
 

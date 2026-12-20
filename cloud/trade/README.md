@@ -52,9 +52,10 @@ With Alpaca keys the bot always uses the real time. On the simulated broker you 
 
 Rules and the frameworks behind them are in the [security standard](../../docs/SECURITY_STANDARD.md).
 
-- **Sessions** end after 48 hours without use, and after 7 days in any case. "Log out everywhere" ends all of them. An open Bot page counts as use, a hidden tab does not.
+- **Sessions** end after 12 hours without use, and after 7 days in any case. "Log out everywhere" ends all of them. An open Bot page counts as use, a hidden tab does not.
 - **Changes** are accepted only from the app's own pages. A script that calls the API needs an `Origin` header with the app's address.
 - **Attempts** to sign in are limited to 10 a minute for each address. Hosted without that limit, sign-in is closed.
+- **Second step:** Cloudflare Access, once it is set up as below. The app also checks Cloudflare's signed token itself, on every page and API request.
 - **Each sign-in** sends the owner an email, if email is set up.
 - **The log** has one line for each sign-in, failed sign-in, refusal, sign-out, profile change, bot start, stop or sell-out, and manual order. It never has passwords, tokens, keys or email addresses. Read it with `npx wrangler tail` or in the Cloudflare dashboard.
 
@@ -109,6 +110,18 @@ The app has its own database, `agent-green-db`. It no longer uses Publiusly's.
 7. `npm run user:create` to make your login. Never run the local seed file against the hosted database.
 
 The bot stays off until someone presses Start on the Bot page.
+
+### Put Cloudflare Access in front
+
+The second sign-in step. Do it in this order, because the two settings close the app to anyone without a Cloudflare token.
+
+1. Deploy this version.
+2. In the Cloudflare dashboard, open the `trade-advisor` Worker, then **Access**, and protect **all traffic**. In the policy, allow only your own email address, and require multi-factor authentication.
+3. Open the app in a private window. Cloudflare should ask you to sign in before the app's own page appears.
+4. Copy the **Application Audience (AUD) Tag** from the application's settings in Zero Trust.
+5. `npx wrangler secret put ACCESS_AUD`, then the same for `ACCESS_TEAM_DOMAIN` with `https://<team>.cloudflareaccess.com`. With only one of them set, the app stays closed.
+
+**Locked out?** `npx wrangler secret delete` both settings. The bot's schedule is not affected, and its positions can always be managed on Alpaca's own site.
 
 ### Update it
 
