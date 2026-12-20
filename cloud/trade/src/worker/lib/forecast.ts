@@ -184,7 +184,30 @@ function median(values: number[]): number {
 
 const round = (v: number) => Math.round(v * 10) / 10;
 
-/** How good the forecasts have been. A forecast of exactly 50 takes no side and is not counted. */
+type Scored = { beat_pct: number; result_pct: number; middle_pct: number };
+/** A forecast of exactly 50 takes no side and is not counted. */
+const takesSide = (r: Scored) => r.beat_pct !== 50 && r.result_pct !== r.middle_pct;
+const isRight = (r: Scored) => r.beat_pct > 50 === r.result_pct > r.middle_pct;
+
+/** Forecasts that turned out right and wrong, by the day they were checked against. */
+export async function getForecastDays(db: D1Database, since: string) {
+  const rows = await db
+    .prepare(
+      `SELECT result_day, beat_pct, result_pct, middle_pct FROM research_forecasts
+       WHERE result_pct IS NOT NULL AND result_day >= ? ORDER BY result_day`,
+    )
+    .bind(since)
+    .all<Scored & { result_day: string }>();
+  const days = new Map<string, { day: string; right: number; wrong: number }>();
+  for (const r of rows.results.filter(takesSide)) {
+    const d = days.get(r.result_day) ?? { day: r.result_day, right: 0, wrong: 0 };
+    d[isRight(r) ? "right" : "wrong"] += 1;
+    days.set(r.result_day, d);
+  }
+  return [...days.values()];
+}
+
+/** How good the forecasts have been. */
 export async function getRecord(db: D1Database) {
   const rows = await db
     .prepare(
@@ -192,8 +215,8 @@ export async function getRecord(db: D1Database) {
        WHERE result_pct IS NOT NULL ORDER BY made_day, beat_pct DESC, symbol`,
     )
     .all<{ made_day: string; symbol: string; beat_pct: number; result_pct: number; middle_pct: number }>();
-  const sided = rows.results.filter((r) => r.beat_pct !== 50 && r.result_pct !== r.middle_pct);
-  const right = sided.filter((r) => r.beat_pct > 50 === r.result_pct > r.middle_pct).length;
+  const sided = rows.results.filter(takesSide);
+  const right = sided.filter(isRight).length;
   const weeks = new Map<string, number[]>();
   for (const r of rows.results) weeks.set(r.made_day, [...(weeks.get(r.made_day) ?? []), r.result_pct]);
   const mean = (a: number[]) => a.reduce((t, x) => t + x, 0) / a.length;

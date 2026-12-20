@@ -23,6 +23,7 @@ import {
   syncOrders,
   syncPositions,
 } from "./lib/orders";
+import { getResults } from "./lib/results";
 import { getReviews } from "./lib/review";
 import { getForecasts } from "./lib/forecast";
 import { getResearch } from "./lib/stocklist";
@@ -444,6 +445,8 @@ export function createApp() {
     ]);
     return c.json({ config, broker, profile, scorecard, decisions });
   });
+
+  app.get("/api/bot/results", async (c) => c.json(await getResults(c.env, c.get("user").id, new Date())));
 
   app.get("/api/bot/reviews", async (c) => c.json(await getReviews(c.env, c.get("user").id)));
 

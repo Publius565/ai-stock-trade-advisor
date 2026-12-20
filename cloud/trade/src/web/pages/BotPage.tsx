@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type BotReviews, type BotStatus, type Risk } from "../api";
+import { day, pct, tone, usd } from "../format";
 
 // The bot only checks every 5 minutes.
 const REFRESH_MS = 120_000;
@@ -11,15 +12,10 @@ const MIX: Record<Risk, { name: string; text: string }> = {
   aggressive: { name: "Aggressive", text: "all in the 20 strongest stocks" },
 };
 
-const usd = (v: number) =>
-  `${v < 0 ? "−" : ""}$${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const pct = (v: number | null) => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(2)}%`);
-const tone = (v: number | null) => (v == null || v === 0 ? undefined : v > 0 ? "gain" : "loss");
 const when = (s: number | null) =>
   s == null
     ? "never"
     : new Date(s * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-const day = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 export function BotPage() {
   const [status, setStatus] = useState<BotStatus | null>(null);
