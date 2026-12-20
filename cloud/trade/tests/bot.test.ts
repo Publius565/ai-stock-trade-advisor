@@ -83,11 +83,21 @@ describe("API security", () => {
   });
 
   it("asks for a login on every route except health and auth", async () => {
-    for (const path of ["profile", "research", "watchlists", "orders", "positions", "quote/SPY", "broker/account", "bot/status"]) {
-      expect((await createApp().request(`/api/${path}`, {}, makeEnv())).status, path).toBe(401);
-    }
-    for (const path of ["orders", "bot/start", "bot/stop", "bot/sell-out", "bot/keep-stocks", "scanner/movers", "broker/connect"]) {
-      expect((await createApp().request(`/api/${path}`, { method: "POST" }, makeEnv())).status, path).toBe(401);
+    const app = createApp();
+    const names = app.routes.map((r) => `${r.method} ${r.path}`);
+    const isPublic = (n: string) => /^\w+ \/api\/(health$|auth\/)/.test(n);
+    // These skip the login on purpose. Anything new here is a decision, not a detail.
+    expect(names.filter(isPublic).sort()).toEqual([
+      "GET /api/auth/me", "GET /api/health", "POST /api/auth/login", "POST /api/auth/logout",
+    ]);
+    // app.all and app.mount look like middleware, so only the known middleware is allowed.
+    expect([...new Set(names.filter((n) => n.startsWith("ALL ")))].sort()).toEqual(["ALL /api/*", "ALL /api/bot/*"]);
+    const routes = app.routes.filter((r) => r.method !== "ALL" && !isPublic(`${r.method} ${r.path}`));
+    expect(routes.length).toBeGreaterThan(15);
+    for (const { method, path } of routes) {
+      expect(path, "use a plain :name parameter").not.toMatch(/[{}?*]/);
+      const res = await app.request(path.replace(/:\w+/g, "x"), { method }, makeEnv());
+      expect(res.status, `${method} ${path}`).toBe(401);
     }
   });
 });
