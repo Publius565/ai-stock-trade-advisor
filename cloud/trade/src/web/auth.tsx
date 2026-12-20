@@ -12,7 +12,7 @@ type AuthState = {
   user: AuthUser | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
-  logout: () => Promise<void>;
+  logout: (everywhere?: boolean) => Promise<void>;
   refresh: () => Promise<void>;
 };
 
@@ -42,8 +42,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(user);
   };
 
-  const logout = async () => {
-    await api.logout();
+  const logout = async (everywhere = false) => {
+    await (everywhere ? api.logoutEverywhere() : api.logout());
     setUser(null);
   };
 

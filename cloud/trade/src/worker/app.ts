@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { secureHeaders } from "hono/secure-headers";
 import type { Context } from "hono";
 import type { AuthUser, Env, TradeProfile } from "./types";
@@ -24,9 +25,27 @@ import {
 } from "./lib/orders";
 import { getReviews } from "./lib/review";
 import { fetchMovers } from "./lib/scanner";
+import {
+  audit,
+  BadInput,
+  fromOwnPages,
+  isLocal,
+  number,
+  optionalText,
+  readBody,
+  signInMail,
+  tellOwner,
+  text,
+  ticker,
+} from "./lib/security";
+import { readable } from "./lib/watch";
 
 type Variables = { user: AuthUser };
 type AppEnv = { Bindings: Env; Variables: Variables };
+
+const MAX_BODY_BYTES = 16 * 1024;
+/** Everything that shows or touches the trading account. */
+const TRADING_ROUTES = ["/api/bot/*", "/api/broker/*", "/api/orders", "/api/positions", "/api/quote/*", "/api/scanner/*"];
 
 export function createApp() {
   const app = new Hono<AppEnv>();
@@ -36,7 +55,7 @@ export function createApp() {
     "/api/*",
     secureHeaders({
       contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
-      strictTransportSecurity: "max-age=15552000",
+      strictTransportSecurity: "max-age=31536000; includeSubDomains",
     }),
     async (c, next) => {
       await next();
@@ -55,7 +74,20 @@ export function createApp() {
     return next();
   });
 
+  app.use("/api/*", async (c, next) => {
+    if (!fromOwnPages(c.req.raw)) {
+      audit(c, "refused", { reason: "not_from_own_pages", path: c.req.path });
+      return c.json({ error: "This request did not come from the app" }, 403);
+    }
+    return next();
+  });
+  app.use(
+    "/api/*",
+    bodyLimit({ maxSize: MAX_BODY_BYTES, onError: (c) => c.json({ error: "The request is too large" }, 413) }),
+  );
+
   app.onError((e, c) => {
+    if (e instanceof BadInput) return c.json({ error: e.message }, 400);
     console.error(JSON.stringify({ event: "api_error", path: c.req.path, message: e.message }));
     // Details only for someone signed in; anyone else could be probing.
     return c.json({ error: c.get("user") ? e.message : "Something went wrong" }, 500);
@@ -66,45 +98,43 @@ export function createApp() {
   );
 
   app.post("/api/auth/login", async (c) => {
-    const body = await c.req.json<{ email?: string; password?: string }>();
-    if (!body.email || !body.password) {
-      return c.json({ error: "email and password required" }, 400);
-    }
+    const local = isLocal(new URL(c.req.url).hostname);
+    const body = await readBody(c);
+    const email = text(body.email, "email", 254);
+    const password = text(body.password, "password", 1024);
     if (c.env.LOGIN_LIMITER) {
       const { success } = await c.env.LOGIN_LIMITER.limit({
         key: c.req.header("CF-Connecting-IP") ?? "local",
       });
       if (!success) {
+        audit(c, "sign_in_limited");
         return c.json({ error: "Too many attempts. Try again in a minute." }, 429);
       }
+    } else if (!local) {
+      // Without the limit, passwords could be guessed at full speed.
+      console.error(JSON.stringify({ event: "login_limiter_missing" }));
+      return c.json({ error: "Sign-in is not available" }, 503);
     }
-    const auth = new AuthService(c.env);
-    const result = await auth.login(body.email, body.password);
+    const auth = new AuthService(c.env, !local);
+    const result = await auth.login(email, password);
     if (!result.ok) {
+      audit(c, "sign_in_failed", { reason: result.reason });
       return c.json({ error: result.error }, result.status);
     }
-    const host = new URL(c.req.url).hostname;
-    const secure = host !== "localhost" && host !== "127.0.0.1";
-    const cookie = [
-      `trade_session=${result.token}`,
-      "Path=/",
-      "HttpOnly",
-      "SameSite=Lax",
-      `Max-Age=${result.maxAge}`,
-      ...(secure ? ["Secure"] : []),
-    ].join("; ");
-    c.header("Set-Cookie", cookie);
+    c.set("user", result.user);
+    audit(c, "sign_in");
+    const told = tellOwner(c.env, result.user.email, signInMail(readable(unixNow()), c.req.raw));
+    if (local) await told;
+    else c.executionCtx.waitUntil(told);
+    c.header("Set-Cookie", auth.cookieHeader(result.token, result.maxAge));
     return c.json({ user: result.user });
   });
 
   app.post("/api/auth/logout", async (c) => {
-    const auth = new AuthService(c.env);
-    const token = auth.readCookie(c.req.header("Cookie") ?? null);
-    await auth.logout(token);
-    c.header(
-      "Set-Cookie",
-      "trade_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
-    );
+    const auth = authFor(c);
+    await auth.logout(auth.readCookie(c.req.header("Cookie") ?? null));
+    audit(c, "sign_out");
+    c.header("Set-Cookie", auth.clearCookieHeader());
     return c.json({ ok: true });
   });
 
@@ -119,9 +149,30 @@ export function createApp() {
       return next();
     }
     const user = await resolveUser(c);
-    if (!user) return c.json({ error: "Unauthorized" }, 401);
+    if (!user) {
+      audit(c, "refused", { reason: "not_signed_in", path: c.req.path });
+      return c.json({ error: "Unauthorized" }, 401);
+    }
     c.set("user", user);
     return next();
+  });
+
+  for (const path of TRADING_ROUTES) {
+    app.use(path, async (c, next) => {
+      if (!requirePermission(c.get("user"), "paper_trade")) {
+        audit(c, "refused", { reason: "no_permission", path: c.req.path });
+        return c.json({ error: "Missing permission: paper_trade" }, 403);
+      }
+      return next();
+    });
+  }
+
+  app.delete("/api/sessions", async (c) => {
+    const auth = authFor(c);
+    await auth.logoutEverywhere(c.get("user").id);
+    audit(c, "sign_out_everywhere");
+    c.header("Set-Cookie", auth.clearCookieHeader());
+    return c.json({ ok: true });
   });
 
   app.get("/api/profile", async (c) => {
@@ -151,11 +202,16 @@ export function createApp() {
 
   app.put("/api/profile", async (c) => {
     const user = c.get("user");
-    const body = await c.req.json<Partial<TradeProfile>>();
+    const body = await readBody(c);
     const risk = body.risk_tolerance ?? "moderate";
-    if (!["conservative", "moderate", "aggressive"].includes(risk)) {
+    if (typeof risk !== "string" || !["conservative", "moderate", "aggressive"].includes(risk)) {
       return c.json({ error: "invalid risk_tolerance" }, 400);
     }
+    const goals = optionalText(body.investment_goals, "investment_goals", 2000);
+    const maxPosition = number(body.max_position_pct ?? 0.1, "max_position_pct", 0.01, 1);
+    const stopLoss = number(body.stop_loss_pct ?? 0.05, "stop_loss_pct", 0.001, 1);
+    const takeProfit = number(body.take_profit_pct ?? 0.15, "take_profit_pct", 0.001, 10);
+    const portfolio = number(body.portfolio_value ?? 100000, "portfolio_value", 1000, 1_000_000);
     await c.env.DB.prepare(
       `INSERT INTO trade_profiles (
          user_id, risk_tolerance, investment_goals, max_position_pct,
@@ -173,11 +229,11 @@ export function createApp() {
       .bind(
         user.id,
         risk,
-        body.investment_goals ?? null,
-        body.max_position_pct ?? 0.1,
-        body.stop_loss_pct ?? 0.05,
-        body.take_profit_pct ?? 0.15,
-        body.portfolio_value ?? 100000,
+        goals,
+        maxPosition,
+        stopLoss,
+        takeProfit,
+        portfolio,
       )
       .run();
     return c.json({ ok: true });
@@ -213,14 +269,15 @@ export function createApp() {
 
   app.post("/api/watchlists", async (c) => {
     const user = c.get("user");
-    const body = await c.req.json<{ name?: string; description?: string }>();
-    if (!body.name?.trim()) return c.json({ error: "name required" }, 400);
+    const body = await readBody(c);
+    const name = text(body.name, "name", 100).trim();
+    const description = optionalText(body.description, "description", 500);
     const id = newId("wl");
     await c.env.DB.prepare(
       `INSERT INTO trade_watchlists (id, user_id, name, description, is_default, created_at, updated_at)
        VALUES (?, ?, ?, ?, 0, unixepoch(), unixepoch())`,
     )
-      .bind(id, user.id, body.name.trim(), body.description ?? null)
+      .bind(id, user.id, name, description)
       .run();
     return c.json({ id }, 201);
   });
@@ -228,8 +285,9 @@ export function createApp() {
   app.post("/api/watchlists/:id/symbols", async (c) => {
     const user = c.get("user");
     const watchlistId = c.req.param("id");
-    const body = await c.req.json<{ symbol?: string; notes?: string }>();
-    if (!body.symbol?.trim()) return c.json({ error: "symbol required" }, 400);
+    const body = await readBody(c);
+    const symbol = ticker(body.symbol);
+    const notes = optionalText(body.notes, "notes", 500);
     const owned = await c.env.DB.prepare(
       `SELECT id FROM trade_watchlists WHERE id = ? AND user_id = ?`,
     )
@@ -245,8 +303,8 @@ export function createApp() {
         .bind(
           id,
           watchlistId,
-          body.symbol.trim().toUpperCase(),
-          body.notes ?? null,
+          symbol,
+          notes,
         )
         .run();
     } catch {
@@ -324,7 +382,7 @@ export function createApp() {
 
   app.get("/api/quote/:symbol", async (c) => {
     const now = new Date();
-    const symbol = c.req.param("symbol").toUpperCase();
+    const symbol = ticker(c.req.param("symbol"));
     const broker = await createBroker(c.env, c.get("user").id, now);
     const { session } = await currentSession(broker, now);
     const quote = (await broker.getQuotes([symbol], session))[symbol] ?? null;
@@ -354,36 +412,18 @@ export function createApp() {
 
   app.post("/api/orders", async (c) => {
     const user = c.get("user");
-    if (!requirePermission(user, "paper_trade")) {
-      return c.json({ error: "Missing permission: paper_trade" }, 403);
+    const body = await readBody(c);
+    const symbol = ticker(body.symbol);
+    const { side, quantity } = body;
+    if (side !== "buy" && side !== "sell") return c.json({ error: "side must be buy or sell" }, 400);
+    if (typeof quantity !== "number" || !Number.isInteger(quantity) || quantity <= 0 || quantity > 1_000_000) {
+      return c.json({ error: "quantity must be a whole number from 1 to 1,000,000" }, 400);
     }
-    const body = await c.req.json<{
-      symbol?: string;
-      side?: "buy" | "sell";
-      order_type?: "market" | "limit";
-      quantity?: number;
-      limit_price?: number;
-    }>();
-    const symbol = body.symbol?.trim().toUpperCase();
-    if (!symbol || !body.side || !Number.isInteger(body.quantity) || body.quantity! <= 0) {
-      return c.json(
-        { error: "symbol, side, and a whole positive quantity required" },
-        400,
-      );
-    }
-    if (!["buy", "sell"].includes(body.side)) {
-      return c.json({ error: "side must be buy or sell" }, 400);
-    }
-    const orderType = body.order_type || "market";
-    if (!["market", "limit"].includes(orderType)) {
+    const orderType = body.order_type ?? "market";
+    if (orderType !== "market" && orderType !== "limit") {
       return c.json({ error: "order_type must be market or limit" }, 400);
     }
-    if (
-      orderType === "limit" &&
-      (typeof body.limit_price !== "number" || !(body.limit_price > 0))
-    ) {
-      return c.json({ error: "limit_price required for limit orders" }, 400);
-    }
+    const limitPrice = orderType === "limit" ? roundPrice(number(body.limit_price, "limit_price", 0.0001, 1_000_000)) : null;
 
     const now = new Date();
     const broker = await createBroker(c.env, user.id, now);
@@ -394,14 +434,15 @@ export function createApp() {
     const order = await submitOrder(c.env.DB, broker, {
       userId: user.id,
       symbol,
-      side: body.side,
+      side,
       orderType,
-      quantity: body.quantity!,
-      limitPrice: orderType === "limit" ? roundPrice(body.limit_price!) : null,
+      quantity,
+      limitPrice,
       session,
       source: "manual",
       now: unixNow(),
     });
+    audit(c, "manual_order", { order: order.id, symbol, side, quantity, status: order.status });
     if (order.status === "rejected") {
       return c.json({ error: order.message ?? "Order rejected", order }, 400);
     }
@@ -426,13 +467,6 @@ export function createApp() {
     return c.json({ positions: rows.results, source });
   });
 
-  app.use("/api/bot/*", async (c, next) => {
-    if (!requirePermission(c.get("user"), "paper_trade")) {
-      return c.json({ error: "Missing permission: paper_trade" }, 403);
-    }
-    return next();
-  });
-
   app.get("/api/bot/status", async (c) => {
     const user = c.get("user");
     const config = await getConfig(c.env.DB, user.id);
@@ -453,23 +487,28 @@ export function createApp() {
 
   app.put("/api/bot/settings", async (c) => {
     const user = c.get("user");
-    const settings = parseSettings(await c.req.json());
+    const settings = parseSettings(await readBody(c));
     if (typeof settings === "string") return c.json({ error: settings }, 400);
     const config = await getConfig(c.env.DB, user.id);
     if (config.enabled) {
       return c.json({ error: "Stop the bot before changing its settings" }, 409);
     }
     await saveSettings(c.env.DB, user.id, settings);
+    audit(c, "bot_settings_saved", settings);
     return c.json({ ok: true });
   });
 
   app.post("/api/bot/start", async (c) => {
-    const body = await c.req.json<{ new_run?: boolean }>().catch(() => ({ new_run: false }));
-    const result = await startBot(c.env, c.get("user").id, new Date(), body.new_run === true);
+    // The page always sends a body, but Start without one means "continue this run".
+    const body = await c.req.json<{ new_run?: unknown } | null>().catch(() => null);
+    const newRun = body?.new_run === true;
+    const result = await startBot(c.env, c.get("user").id, new Date(), newRun);
+    audit(c, "bot_start", { new_run: newRun, ok: result.ok });
     return result.ok ? c.json(result) : c.json({ error: result.error }, 409);
   });
 
   app.post("/api/bot/stop", async (c) => {
+    audit(c, "bot_stop"); // first, because stopping can end in an error
     await stopBot(c.env, c.get("user").id, new Date());
     return c.json({ ok: true });
   });
@@ -485,9 +524,12 @@ export function createApp() {
 }
 
 async function resolveUser(c: Context<AppEnv>): Promise<AuthUser | null> {
-  const auth = new AuthService(c.env);
-  const token = auth.readCookie(c.req.header("Cookie") ?? null);
-  return auth.resolveSession(token);
+  const auth = authFor(c);
+  return auth.resolveSession(auth.readCookie(c.req.header("Cookie") ?? null));
+}
+
+function authFor(c: Context<AppEnv>): AuthService {
+  return new AuthService(c.env, !isLocal(new URL(c.req.url).hostname));
 }
 
 function unixNow(): number {

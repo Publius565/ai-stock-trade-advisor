@@ -97,6 +97,10 @@ export const api = {
     });
     return parseJson<{ ok: boolean }>(res);
   },
+  async logoutEverywhere() {
+    const res = await fetch("/api/sessions", { method: "DELETE", credentials: "include" });
+    return parseJson<{ ok: boolean }>(res);
+  },
   async me() {
     const res = await fetch("/api/auth/me", { credentials: "include" });
     return parseJson<{ user: AuthUser }>(res);

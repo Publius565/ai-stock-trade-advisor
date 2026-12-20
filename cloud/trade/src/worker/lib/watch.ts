@@ -1,5 +1,6 @@
 import type { Env } from "../types";
 import { emailOn, emailProblem, sendEmail, type Mail } from "./email";
+import { deleteOldSessions } from "./auth";
 import { runReviews } from "./review";
 
 /**
@@ -18,6 +19,11 @@ export async function runWatch(env: Env, scheduledAt: Date): Promise<void> {
     await watchBots(env, scheduledAt);
   } catch (e) {
     console.error(JSON.stringify({ event: "watch_failed", message: e instanceof Error ? e.message : String(e) }));
+  }
+  try {
+    await deleteOldSessions(env.DB, Math.floor(Date.now() / 1000));
+  } catch (e) {
+    console.error(JSON.stringify({ event: "session_cleanup_failed", message: e instanceof Error ? e.message : String(e) }));
   }
   if (isReviewTime(scheduledAt)) await runReviews(env, scheduledAt);
 }
@@ -81,7 +87,7 @@ export async function watchBots(env: Env, scheduledAt: Date): Promise<void> {
   }
 }
 
-function readable(unix: number): string {
+export function readable(unix: number): string {
   const text = new Date(unix * 1000).toLocaleString("en-US", {
     timeZone: "America/New_York", weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
   });

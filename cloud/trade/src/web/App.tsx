@@ -39,6 +39,11 @@ function Shell({ children }: { children: React.ReactNode }) {
           <button className="secondary" type="button" onClick={() => void logout()}>
             Log out
           </button>
+          <p style={{ marginTop: "0.5rem" }}>
+            <button className="secondary" type="button" onClick={() => void logout(true)}>
+              Log out everywhere
+            </button>
+          </p>
         </div>
       </aside>
       <main className="main">{children}</main>
