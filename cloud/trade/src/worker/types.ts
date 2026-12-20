@@ -3,10 +3,12 @@ export interface Env {
   ASSETS: Fetcher;
   APP_ID: string;
   SESSION_TTL_SECONDS: string;
-  SESSION_SECRET?: string;
   ALPACA_API_KEY?: string;
   ALPACA_SECRET_KEY?: string;
   ALPACA_BASE_URL?: string;
+  /** "basic" (free) or "plus": decides which quote feeds are requested. */
+  ALPACA_DATA_PLAN?: string;
+  LOGIN_LIMITER?: RateLimit;
   ALPHA_VANTAGE_API_KEY?: string;
 }
 
@@ -100,4 +102,6 @@ export type Mover = {
   change_pct: number;
   price: number;
   volume: number;
+  /** Null when the data source does not say. */
+  overnight_tradable: boolean | null;
 };

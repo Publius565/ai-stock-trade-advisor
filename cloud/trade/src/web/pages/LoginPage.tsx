@@ -2,10 +2,13 @@ import { FormEvent, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "../auth";
 
+// The demo user only exists in the local seed data.
+const LOCAL = ["localhost", "127.0.0.1"].includes(window.location.hostname);
+
 export function LoginPage() {
   const { user, login, loading } = useAuth();
-  const [email, setEmail] = useState("trader@example.com");
-  const [password, setPassword] = useState("password123");
+  const [email, setEmail] = useState(LOCAL ? "trader@example.com" : "");
+  const [password, setPassword] = useState(LOCAL ? "password123" : "");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -28,7 +31,7 @@ export function LoginPage() {
     <div className="login-page">
       <form className="login-card" onSubmit={(e) => void onSubmit(e)}>
         <h1>Agent Green</h1>
-        <p className="muted">Sign in with your Publiusly account (local seed).</p>
+        <p className="muted">Paper trading. Sign in to continue.</p>
         <label htmlFor="email">Email</label>
         <input
           id="email"
@@ -51,9 +54,11 @@ export function LoginPage() {
         <button type="submit" disabled={busy}>
           {busy ? "Signing in…" : "Sign in"}
         </button>
-        <p className="muted" style={{ marginTop: "1rem", fontSize: "0.8rem" }}>
-          Demo: trader@example.com / password123
-        </p>
+        {LOCAL && (
+          <p className="muted" style={{ marginTop: "1rem", fontSize: "0.8rem" }}>
+            Demo: trader@example.com / password123
+          </p>
+        )}
       </form>
     </div>
   );

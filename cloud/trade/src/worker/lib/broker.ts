@@ -1,5 +1,7 @@
 import type { BrokerAccount, Env, OrderSide, OrderType } from "../types";
-import { newId } from "./crypto";
+import { AlpacaBroker } from "./alpaca";
+import { loadMockBroker } from "./mock";
+import { ALL_SESSIONS, type CalendarDay, type Session } from "./session";
 
 export type PlaceOrderInput = {
   symbol: string;
@@ -7,14 +9,41 @@ export type PlaceOrderInput = {
   order_type: OrderType;
   quantity: number;
   limit_price?: number | null;
+  extended_hours?: boolean;
+  client_order_id?: string;
 };
 
 export type PlaceOrderResult = {
   broker: string;
   broker_order_id: string;
-  status: "submitted" | "filled" | "rejected";
+  status: "submitted" | "filled" | "cancelled" | "rejected";
+  filled_quantity: number;
   filled_price: number | null;
   message?: string;
+};
+
+export type OrderRef = {
+  broker_order_id: string | null;
+  client_order_id: string | null;
+  symbol: string;
+  side: OrderSide;
+  quantity: number;
+  limit_price: number | null;
+};
+
+export type Quote = { bid: number; ask: number; at: number };
+
+export type AssetInfo = {
+  tradable: boolean;
+  overnight_tradable: boolean;
+  overnight_halted: boolean;
+};
+
+export type BrokerPosition = {
+  symbol: string;
+  quantity: number;
+  avg_entry_price: number;
+  current_price: number | null;
 };
 
 export interface Broker {
@@ -22,238 +51,74 @@ export interface Broker {
   connect(): Promise<BrokerAccount>;
   getAccount(): Promise<BrokerAccount>;
   placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResult>;
-  getPositions(): Promise<
-    Array<{
-      symbol: string;
-      quantity: number;
-      avg_entry_price: number;
-      current_price: number | null;
-    }>
-  >;
+  /** Latest state of an order, or null if the broker never received it. */
+  getOrder(ref: OrderRef): Promise<PlaceOrderResult | null>;
+  cancelOrder(brokerOrderId: string): Promise<void>;
+  getPositions(): Promise<BrokerPosition[]>;
+  /** Symbols without a usable two-sided quote are left out. */
+  getQuotes(
+    symbols: string[],
+    session: Session,
+  ): Promise<Record<string, Quote>>;
+  getAsset(symbol: string): Promise<AssetInfo>;
+  getCalendar(start: string, end: string): Promise<CalendarDay[]>;
 }
 
-/** In-memory paper broker for local runs without Alpaca secrets. */
-export class MockBroker implements Broker {
-  name = "mock";
-  private cash = 100_000;
-  private positions = new Map<
-    string,
-    { quantity: number; avg_entry_price: number; current_price: number }
-  >();
+const PAPER_HOST = "paper-api.alpaca.markets";
+export const PAPER_URL = `https://${PAPER_HOST}`;
 
-  async connect(): Promise<BrokerAccount> {
-    return this.getAccount();
+/** Paper trading only: anything but Alpaca's paper endpoint is refused. */
+export function assertPaperOnly(env: Pick<Env, "ALPACA_BASE_URL">): void {
+  if (!env.ALPACA_BASE_URL) return;
+  let url: URL | null = null;
+  try {
+    url = new URL(env.ALPACA_BASE_URL);
+  } catch {
+    /* handled below */
   }
-
-  async getAccount(): Promise<BrokerAccount> {
-    let equity = this.cash;
-    for (const p of this.positions.values()) {
-      equity += p.quantity * p.current_price;
-    }
-    return {
-      broker: this.name,
-      connected: true,
-      account_id: "mock-paper-001",
-      status: "ACTIVE",
-      buying_power: this.cash,
-      cash: this.cash,
-      portfolio_value: equity,
-      equity,
-    };
-  }
-
-  async placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResult> {
-    const symbol = input.symbol.toUpperCase();
-    const price = mockPrice(symbol);
-    const notional = price * input.quantity;
-
-    if (input.side === "buy") {
-      if (notional > this.cash) {
-        return {
-          broker: this.name,
-          broker_order_id: newId("ord"),
-          status: "rejected",
-          filled_price: null,
-          message: "Insufficient buying power",
-        };
-      }
-      this.cash -= notional;
-      const existing = this.positions.get(symbol);
-      if (existing) {
-        const qty = existing.quantity + input.quantity;
-        const avg =
-          (existing.avg_entry_price * existing.quantity + notional) / qty;
-        this.positions.set(symbol, {
-          quantity: qty,
-          avg_entry_price: avg,
-          current_price: price,
-        });
-      } else {
-        this.positions.set(symbol, {
-          quantity: input.quantity,
-          avg_entry_price: price,
-          current_price: price,
-        });
-      }
-    } else {
-      const existing = this.positions.get(symbol);
-      if (!existing || existing.quantity < input.quantity) {
-        return {
-          broker: this.name,
-          broker_order_id: newId("ord"),
-          status: "rejected",
-          filled_price: null,
-          message: "Insufficient position",
-        };
-      }
-      this.cash += notional;
-      const remaining = existing.quantity - input.quantity;
-      if (remaining <= 0) this.positions.delete(symbol);
-      else
-        this.positions.set(symbol, {
-          ...existing,
-          quantity: remaining,
-          current_price: price,
-        });
-    }
-
-    return {
-      broker: this.name,
-      broker_order_id: newId("alpaca_mock"),
-      status: "filled",
-      filled_price: price,
-    };
-  }
-
-  async getPositions() {
-    return [...this.positions.entries()].map(([symbol, p]) => ({
-      symbol,
-      quantity: p.quantity,
-      avg_entry_price: p.avg_entry_price,
-      current_price: p.current_price,
-    }));
-  }
-}
-
-export class AlpacaBroker implements Broker {
-  name = "alpaca";
-  private baseUrl: string;
-
-  constructor(
-    private apiKey: string,
-    private secretKey: string,
-    baseUrl?: string,
+  if (
+    url?.protocol !== "https:" ||
+    url.host !== PAPER_HOST ||
+    url.pathname !== "/"
   ) {
-    this.baseUrl = (baseUrl || "https://paper-api.alpaca.markets").replace(
-      /\/$/,
-      "",
+    throw new Error(
+      `Refusing to start: ALPACA_BASE_URL must be ${PAPER_URL} (paper trading only)`,
     );
-  }
-
-  private headers(): HeadersInit {
-    return {
-      "APCA-API-KEY-ID": this.apiKey,
-      "APCA-API-SECRET-KEY": this.secretKey,
-      "Content-Type": "application/json",
-    };
-  }
-
-  async connect(): Promise<BrokerAccount> {
-    return this.getAccount();
-  }
-
-  async getAccount(): Promise<BrokerAccount> {
-    const res = await fetch(`${this.baseUrl}/v2/account`, {
-      headers: this.headers(),
-    });
-    if (!res.ok) {
-      throw new Error(`Alpaca account error: ${res.status}`);
-    }
-    const account = (await res.json()) as Record<string, string>;
-    return {
-      broker: this.name,
-      connected: true,
-      account_id: account.id,
-      status: account.status,
-      buying_power: Number(account.buying_power),
-      cash: Number(account.cash),
-      portfolio_value: Number(account.portfolio_value),
-      equity: Number(account.equity),
-    };
-  }
-
-  async placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResult> {
-    const body: Record<string, unknown> = {
-      symbol: input.symbol.toUpperCase(),
-      qty: String(input.quantity),
-      side: input.side,
-      type: input.order_type,
-      time_in_force: "day",
-    };
-    if (input.order_type === "limit" && input.limit_price != null) {
-      body.limit_price = String(input.limit_price);
-    }
-    const res = await fetch(`${this.baseUrl}/v2/orders`, {
-      method: "POST",
-      headers: this.headers(),
-      body: JSON.stringify(body),
-    });
-    const data = (await res.json()) as Record<string, string>;
-    if (!res.ok) {
-      return {
-        broker: this.name,
-        broker_order_id: data.id || newId("rej"),
-        status: "rejected",
-        filled_price: null,
-        message: data.message || `Alpaca error ${res.status}`,
-      };
-    }
-    const filled =
-      data.filled_avg_price != null ? Number(data.filled_avg_price) : null;
-    const status =
-      data.status === "filled"
-        ? "filled"
-        : data.status === "rejected"
-          ? "rejected"
-          : "submitted";
-    return {
-      broker: this.name,
-      broker_order_id: data.id,
-      status,
-      filled_price: filled,
-    };
-  }
-
-  async getPositions() {
-    const res = await fetch(`${this.baseUrl}/v2/positions`, {
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(`Alpaca positions error: ${res.status}`);
-    const rows = (await res.json()) as Array<Record<string, string>>;
-    return rows.map((p) => ({
-      symbol: p.symbol,
-      quantity: Number(p.qty),
-      avg_entry_price: Number(p.avg_entry_price),
-      current_price: Number(p.current_price),
-    }));
   }
 }
 
-export function createBroker(env: Env): Broker {
-  if (env.ALPACA_API_KEY && env.ALPACA_SECRET_KEY) {
+/**
+ * Which broker the keys select. Half a key pair is a mistake, not a request for the
+ * simulated broker, whose prices are invented.
+ */
+export function brokerName(env: Pick<Env, "ALPACA_API_KEY" | "ALPACA_SECRET_KEY">): "alpaca" | "mock" {
+  if (!env.ALPACA_API_KEY !== !env.ALPACA_SECRET_KEY) {
+    throw new Error("Set both ALPACA_API_KEY and ALPACA_SECRET_KEY, or neither");
+  }
+  return env.ALPACA_API_KEY ? "alpaca" : "mock";
+}
+
+/**
+ * Sessions the bot may trade. Alpaca's free plan has an overnight feed and IEX, and
+ * IEX has almost no quotes before 9 AM or after 4 PM. Without a quote the bot cannot
+ * sell, so it stays out of those hours. The simulated broker follows the same rule.
+ */
+export function tradedSessions(env: Pick<Env, "ALPACA_DATA_PLAN">): Session[] {
+  return env.ALPACA_DATA_PLAN === "plus" ? ALL_SESSIONS : ["overnight", "regular"];
+}
+
+export async function createBroker(
+  env: Env,
+  userId: string,
+  now: Date = new Date(),
+): Promise<Broker> {
+  assertPaperOnly(env);
+  if (brokerName(env) === "alpaca") {
     return new AlpacaBroker(
-      env.ALPACA_API_KEY,
-      env.ALPACA_SECRET_KEY,
-      env.ALPACA_BASE_URL,
+      env.ALPACA_API_KEY!,
+      env.ALPACA_SECRET_KEY!,
+      env.ALPACA_DATA_PLAN === "plus" ? "plus" : "basic",
     );
   }
-  return new MockBroker();
-}
-
-function mockPrice(symbol: string): number {
-  let hash = 0;
-  for (let i = 0; i < symbol.length; i++) {
-    hash = (hash * 31 + symbol.charCodeAt(i)) >>> 0;
-  }
-  return 50 + (hash % 400) + (hash % 100) / 100;
+  return loadMockBroker(env.DB, userId, now);
 }

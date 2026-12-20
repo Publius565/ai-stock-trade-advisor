@@ -1,58 +1,57 @@
-# Trade Advisor Cloudflare MVP
+# Agent Green (cloud)
 
-Offline-executable Cloudflare Pages + Worker + D1 app for Agent Green paper trading.
+Paper-trading app on a Cloudflare Worker, with a React UI and a D1 database. An unattended bot trades around the clock on an Alpaca **paper** account and scores itself. There is no live-trading mode: the app refuses to start if `ALPACA_BASE_URL` is anything but the paper endpoint.
 
-## Local run (no Cloudflare account)
+- Strategy and scoring: [docs/BOT_STRATEGY.md](../../docs/BOT_STRATEGY.md)
+
+## Run locally
+
+Needs Node 22 or newer. No Cloudflare account needed.
 
 ```bash
-cd cloud/trade
 npm install
-cp .dev.vars.example .dev.vars
-npm run build:web
+cp .dev.vars.example .dev.vars   # optional: add Alpaca PAPER keys
 npm run db:setup:local
-npm run preview   # wrangler dev on :8787 with SPA + API
-```
-
-Optional split: `npm run dev:worker` (API+assets) and `npm run dev` (Vite on :5173 proxying `/api` → :8787).
-
-### Seed users
-| Email | Password | Trade access |
-|-------|----------|--------------|
-| `trader@example.com` | `password123` | Yes (`paper_trade`) |
-| `noaccess@example.com` | `password123` | No → login **403 AppAccessDenied** |
-
-### Verify
-```bash
+npm run preview                  # http://127.0.0.1:8787
 npm test
-curl -s http://127.0.0.1:8787/api/health
-# Login then call authenticated routes with cookie jar
 ```
+
+Without Alpaca keys the app uses a simulated broker with invented prices, and says so on screen.
+
+| Local demo user | Password | Access |
+|---|---|---|
+| `trader@example.com` | `password123` | Yes |
+| `noaccess@example.com` | `password123` | No (403) |
+
+Local development does not run the schedule by itself. Trigger one bot check:
+
+```bash
+curl "http://127.0.0.1:8787/cdn-cgi/local/scheduled?cron=*/5+*+*+*+*"
+```
+
+With Alpaca keys the bot always uses the real time. On the simulated broker you can pass any time.
 
 ## Layout
-- `src/worker/` — Hono API, auth, MockBroker/Alpaca, scanner
-- `src/web/` — React SPA
-- `migrations/` — D1 schema (Publiusly `users`/`user_credentials` mirror + `app_memberships` + `trade_*`)
-- `scripts/seed-local.sql` — local demo data only (never seed remote)
 
-## Identity model
-Shared production D1 **`publiusly-db`** (bound in `wrangler.jsonc`):
-- `users` + `user_credentials` — Publiusly identity (do not recreate on prod)
-- `app_memberships` — `app_id = 'trade'`, `permissions_json` e.g. `{"paper_trade":true}`
-- `sessions` — trade-owned HttpOnly `trade_session` cookie (separate from Publiusly JWT/`refresh_tokens`)
+- `src/worker/lib/bot.ts`: the scheduled loop, limits, kill switch
+- `src/worker/lib/strategy.ts`: the trading rule
+- `src/worker/lib/scorecard.ts`: profit after costs, by session
+- `src/worker/lib/session.ts`: overnight, pre-market, regular, after-hours
+- `src/worker/lib/alpaca.ts`, `mock.ts`: real paper broker, simulated broker
+- `src/worker/lib/orders.ts`: stores, sends and follows up orders
+- `migrations/`: database schema
+- `src/web/`: the UI
 
-Password format (Publiusly): `iterationsHex:saltHex:hashHex` (Web Crypto PBKDF2-SHA256, 100000 iters). Login requires `email_verified = 1`.
+## Host it
 
-## Production status (AGE-8 done)
-1. ~~Bind Publiusly D1 `database_id`~~ — done
-2. ~~Align `UserRepository` / `verifyPassword`~~ — done
-3. ~~Apply additive migrations remotely~~ (`sessions`, `app_memberships`, `trade_*`) — done
-4. Secrets + deploy + DNS `trade.publius.com` — **AGE-9**
-5. `INSERT` `app_memberships` for real Publiusly users — **AGE-10**
+The app has its own database, `agent-green-db`. It no longer uses Publiusly's.
 
-```bash
-# Additive remote schema (already applied once):
-npm run db:migrate:remote
-```
+1. `npx wrangler login`
+2. `npx wrangler d1 create agent-green-db`, then add the `database_id` it prints to `wrangler.jsonc`.
+3. Add the hostname to `wrangler.jsonc`: `"routes": [{ "pattern": "<name>.<domain>", "custom_domain": true }]`
+4. `npm run db:migrate:remote`
+5. `npm run deploy`
+6. `npx wrangler secret put ALPACA_API_KEY`, then the same for `ALPACA_SECRET_KEY`
+7. `npm run user:create` to make your login. Never run the local seed file against the hosted database.
 
-## Out of MVP
-ML predictions UI, signals polish, portfolio analytics/backtesting, continuous scanners, sklearn training (Containers later).
+The bot stays off until someone presses Start on the Bot page.

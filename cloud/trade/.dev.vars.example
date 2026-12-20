@@ -1,6 +1,7 @@
-SESSION_SECRET=local-dev-session-secret
-# Optional — without these, MockBroker is used:
+# Optional. Without these the app uses a simulated broker with invented prices.
+# PAPER keys only. Any other ALPACA_BASE_URL makes the app refuse to start.
 # ALPACA_API_KEY=
 # ALPACA_SECRET_KEY=
 # ALPACA_BASE_URL=https://paper-api.alpaca.markets
+# ALPACA_DATA_PLAN=basic
 # ALPHA_VANTAGE_API_KEY=
