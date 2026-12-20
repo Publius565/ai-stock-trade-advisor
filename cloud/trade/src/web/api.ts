@@ -17,6 +17,8 @@ export type SessionScore = {
 
 export type BotStatus = {
   broker: string;
+  /** Sessions the bot trades; the free data plan leaves two out. */
+  traded_sessions: string[];
   config: {
     enabled: number;
     symbols: string[];

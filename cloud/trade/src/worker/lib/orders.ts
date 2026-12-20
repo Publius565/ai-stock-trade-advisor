@@ -89,7 +89,8 @@ export async function submitOrder(
       order_type: o.orderType,
       quantity: o.quantity,
       limit_price: o.limitPrice,
-      extended_hours: o.session !== "regular",
+      // Bot orders are always limits. Without this, a late sale would end at the 4 PM close.
+      extended_hours: o.session !== "regular" || o.source === "bot",
       client_order_id: id,
     });
     await saveResult(db, id, result, o.now).run();
@@ -152,7 +153,7 @@ type OpenOrderRow = {
 
 /**
  * Refreshes every open order from the broker, and cancels bot orders that have sat
- * unfilled for longer than botMaxAge seconds. One failing order does not hold up the
+ * unfilled for longer than botMaxAge seconds, set per side. One failing order does not hold up the
  * rest: it stays open, which blocks a second order for its symbol, and is returned
  * as a problem for the caller to show.
  */
@@ -161,7 +162,7 @@ export async function syncOrders(
   broker: Broker,
   userId: string,
   now: number,
-  botMaxAge = Infinity,
+  botMaxAge: Record<OrderSide, number> = { buy: Infinity, sell: Infinity },
 ): Promise<string[]> {
   const open = await db
     .prepare(
@@ -195,7 +196,7 @@ export async function syncOrders(
       if (
         latest.status === "submitted" &&
         row.source === "bot" &&
-        age >= botMaxAge
+        age >= botMaxAge[row.side]
       ) {
         await broker.cancelOrder(latest.broker_order_id);
         // Alpaca confirms cancels asynchronously; the next sync reads the outcome.

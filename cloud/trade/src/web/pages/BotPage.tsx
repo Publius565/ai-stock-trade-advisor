@@ -69,6 +69,11 @@ export function BotPage() {
       <p className="page-lead">
         Checks prices every 5 minutes and places paper orders, day and night.
       </p>
+      {status.traded_sessions.length < 4 && (
+        <p className="muted small">
+          Trades overnight (8 PM–4 AM ET) and regular hours (9:30 AM–4 PM ET) only, because the free data plan has few quotes in between. It sells everything in the last 30 minutes of each.
+        </p>
+      )}
 
       {status.broker === "mock" && (
         <p className="notice">
@@ -130,7 +135,10 @@ export function BotPage() {
                 </tr>
               </thead>
               <tbody>
-                {[...card.sessions, { session: "total", ...card.total }].map((s) => (
+                {[
+                  ...card.sessions.filter((s) => status.traded_sessions.includes(s.session) || s.gross_pnl !== 0 || s.round_trips > 0),
+                  { session: "total", ...card.total },
+                ].map((s) => (
                   <tr key={s.session} className={s.session === "total" ? "total" : undefined}>
                     <td>{SESSION_LABEL[s.session] ?? "Total"}</td>
                     <td>{s.round_trips}</td>
@@ -240,7 +248,7 @@ function Settings({ status, disabled, onSave }: {
           {field("pass_mark_pct", "Pass mark for the run (% net, optional)")}
         </div>
         <p className="muted small">
-          Each session may open an eighth of the daily orders, so every session gets a fair share and half are kept for selling. The daily limit never blocks a sale.
+          Half of the daily orders are kept for selling. The other half is shared evenly between the {status.traded_sessions.length} sessions the bot trades. The daily limit never blocks a sale.
         </p>
         <button type="submit">Save limits</button>
       </fieldset>

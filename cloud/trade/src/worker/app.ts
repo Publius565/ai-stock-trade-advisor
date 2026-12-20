@@ -13,7 +13,7 @@ import {
   startBot,
   stopBot,
 } from "./lib/bot";
-import { assertPaperOnly, brokerName, createBroker } from "./lib/broker";
+import { assertPaperOnly, brokerName, createBroker, tradedSessions } from "./lib/broker";
 import { newId } from "./lib/crypto";
 import {
   orderProblem,
@@ -442,6 +442,7 @@ export function createApp() {
     return c.json({
       config,
       broker: brokerName(c.env),
+      traded_sessions: tradedSessions(c.env),
       scorecard,
       decisions,
     });

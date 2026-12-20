@@ -20,9 +20,11 @@ export type SessionInfo = {
   session: Session;
   /** The trading day this moment belongs to; overnight belongs to the next morning. */
   tradeDate: string;
-  /** Market is about to shut for a weekend or holiday: exit, do not enter. */
+  /** Trading or usable quotes are about to stop, or already have: exit, do not enter. */
   closingSoon: boolean;
 };
+
+export const ALL_SESSIONS: Session[] = ["overnight", "pre_market", "regular", "after_hours"];
 
 const OVERNIGHT_START = 20 * 60;
 const OVERNIGHT_END = 4 * 60;
@@ -60,9 +62,11 @@ function toMinutes(clock: string): number {
   return Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2, 4));
 }
 
+/** `traded` lists the sessions with usable quotes; the bot leaves before one without. */
 export function classifySession(
   now: Date,
   calendar: CalendarDay[],
+  traded: Session[] = ALL_SESSIONS,
 ): SessionInfo {
   const { date, minutes } = easternTime(now);
   const tomorrow = addDays(date, 1);
@@ -87,9 +91,14 @@ export function classifySession(
   else if (minutes < toMinutes(today.session_close)) session = "after_hours";
   else session = "closed";
 
-  return {
-    session,
-    tradeDate: date,
-    closingSoon: !tomorrowTrades && minutes >= close - FLATTEN_LEAD_MINUTES,
-  };
+  const beforeBreak = !tomorrowTrades && minutes >= close - FLATTEN_LEAD_MINUTES;
+  const beforeQuoteGap =
+    !traded.includes(session) ||
+    (session === "overnight" &&
+      !traded.includes("pre_market") &&
+      minutes >= OVERNIGHT_END - FLATTEN_LEAD_MINUTES) ||
+    (session === "regular" &&
+      !traded.includes("after_hours") &&
+      minutes >= close - FLATTEN_LEAD_MINUTES);
+  return { session, tradeDate: date, closingSoon: beforeBreak || beforeQuoteGap };
 }

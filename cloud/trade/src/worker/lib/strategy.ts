@@ -6,7 +6,7 @@ import type { Quote } from "./broker";
  * Average = mean of the bot's own mid prices over the last 2 hours.
  * Buy  when the mid price is at least 0.4% below that average.
  * Sell when it is 0.4% above the entry price (the dip has recovered), or 1.5% below
- *      it, or held 8 hours, or the market is about to close for a weekend or holiday.
+ *      it, or held 8 hours, or trading or usable quotes are about to stop.
  *
  * Keep docs/BOT_STRATEGY.md in step with these numbers. Changing them mid-run
  * makes the scorecard meaningless, so start a new run when you do.
@@ -62,7 +62,7 @@ export function evaluate(i: StrategyInput): Signal {
 
   if (i.position) {
     const change = mid / i.position.entryPrice - 1;
-    if (i.closingSoon) return out("sell", "market closing for a break");
+    if (i.closingSoon) return out("sell", "trading or quotes about to stop");
     if (change <= -RULES.stopLoss) {
       return out("sell", `stop loss (${pct(change)})`);
     }
@@ -80,7 +80,7 @@ export function evaluate(i: StrategyInput): Signal {
   }
   const dip = mid / i.average - 1;
   if (dip > -RULES.entryDip) return out("hold", `no dip (${pct(dip)})`);
-  if (i.closingSoon) return out("skip", "market closing for a break");
+  if (i.closingSoon) return out("skip", "trading or quotes about to stop");
   if (i.lastSellAt != null && i.now - i.lastSellAt < RULES.cooldownSeconds) {
     return out("skip", "cooling down after last sell");
   }

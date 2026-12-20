@@ -1,8 +1,8 @@
 import type { Env } from "../types";
-import { createBroker, type Broker } from "./broker";
+import { createBroker, tradedSessions, type Broker } from "./broker";
 import { orderProblem, roundPrice, submitOrder, syncOrders, syncPositions } from "./orders";
 import { nextDrawdown, scoreFills, type FillRow } from "./scorecard";
-import { addDays, classifySession, easternTime, type SessionInfo } from "./session";
+import { addDays, classifySession, easternTime, type Session, type SessionInfo } from "./session";
 import { evaluate, RULES, type Signal } from "./strategy";
 
 /** The index fund the bot is compared with. Always sampled, like any other symbol. */
@@ -11,11 +11,11 @@ export const DEFAULT_SYMBOLS = [
   BENCHMARK, "QQQ", "IWM", "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA",
 ];
 /**
- * Each of the four sessions may open this share of the daily order limit, leaving
- * half for exits. The trading day starts at 8 PM, so without this the overnight
- * session could use up every order and the sessions could not be compared.
+ * Share of the daily order limit for opening positions, split evenly between the
+ * sessions traded; the rest is for exits. The trading day starts at 8 PM, so without
+ * this the overnight session could use up every order and nothing could be compared.
  */
-const ENTRIES_PER_SESSION = 1 / 8;
+const ENTRY_SHARE = 1 / 2;
 /** Keeps one tick inside the free Workers plan's 50 outgoing requests. */
 export const MAX_SYMBOLS = 12;
 /** Keeps one tick inside D1's free limit of 50 queries. The rest go out on the next tick. */
@@ -59,9 +59,9 @@ export async function getConfig(db: D1Database, userId: string): Promise<BotConf
   return { ...row, symbols: JSON.parse(symbols_json) as string[] };
 }
 
-export async function currentSession(broker: Broker, now: Date): Promise<SessionInfo> {
+export async function currentSession(broker: Broker, now: Date, traded?: Session[]): Promise<SessionInfo> {
   const { date } = easternTime(now);
-  return classifySession(now, await broker.getCalendar(date, addDays(date, 1)));
+  return classifySession(now, await broker.getCalendar(date, addDays(date, 1)), traded);
 }
 
 /** Cron entry point: one tick for every account that has used the bot. */
@@ -135,11 +135,18 @@ async function tick(env: Env, userId: string, now: Date, nowSec: number): Promis
     );
   }
 
-  const problems = await syncOrders(db, broker, userId, nowSec, STALE_ORDER_SECONDS);
+  const traded = tradedSessions(env);
+  const info = await currentSession(broker, now, traded);
+  // Where there are no quotes to set a new price, an unfilled sale stays in the market:
+  // it is the only way left to get out.
+  const keepSales = config.enabled === 1 && !traded.includes(info.session);
+  const problems = await syncOrders(db, broker, userId, nowSec, {
+    buy: STALE_ORDER_SECONDS,
+    sell: keepSales ? Infinity : STALE_ORDER_SECONDS,
+  });
   const error = problems.length ? `Could not follow up some orders: ${problems.join("; ")}` : undefined;
   const positions = await syncPositions(db, broker, userId, nowSec);
   const inAccount = new Map(positions.map((p) => [p.symbol, p.quantity]));
-  const info = await currentSession(broker, now);
   if (!config.enabled || info.session === "closed") {
     return {
       session: info.session,
@@ -196,7 +203,7 @@ async function tick(env: Env, userId: string, now: Date, nowSec: number): Promis
   // Exits first: they free up room and must never lose out to a new entry.
   evaluated.sort((a, b) => Number(b.signal.action === "sell") - Number(a.signal.action === "sell"));
 
-  const sessionEntries = Math.floor(config.max_orders_per_day * ENTRIES_PER_SESSION);
+  const sessionEntries = Math.floor((config.max_orders_per_day * ENTRY_SHARE) / traded.length);
   let sent = 0;
   let entered = used.sessionBuys;
   const log: D1PreparedStatement[] = [];
@@ -513,7 +520,7 @@ export async function stopBot(env: Env, userId: string, now: Date): Promise<void
     .bind(nowSec, userId)
     .run();
   const broker = await createBroker(env, userId, now);
-  const problems = await syncOrders(env.DB, broker, userId, nowSec, 0);
+  const problems = await syncOrders(env.DB, broker, userId, nowSec, { buy: 0, sell: 0 });
   if (problems.length) {
     throw new Error(`The bot is stopped, but some open orders could not be cancelled: ${problems.join("; ")}`);
   }
