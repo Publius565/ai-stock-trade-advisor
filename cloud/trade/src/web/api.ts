@@ -41,6 +41,7 @@ export type BotStatus = {
 };
 
 export type Research = {
+  claude: ClaudeTrial;
   simulated: boolean;
   newest: { as_of: string; status: "building" | "ready" | "failed"; error: string | null } | null;
   list: {
@@ -57,6 +58,22 @@ export type Research = {
       momentum_rank: number;
     }>;
   } | null;
+};
+
+export type ClaudeTrial = {
+  enabled: boolean;
+  problem: string | null;
+  record: {
+    weeks: number;
+    scored: number;
+    right_pct: number | null;
+    claimed_pct: number | null;
+    picks_pct: number | null;
+    list_pct: number | null;
+  };
+  made_day: string | null;
+  forecasts: Array<{ symbol: string; beat_pct: number; reason: string }>;
+  news: { stored: number; labelled: number };
 };
 
 export type BotReviews = {

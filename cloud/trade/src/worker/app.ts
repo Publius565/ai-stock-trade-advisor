@@ -25,6 +25,7 @@ import {
   syncPositions,
 } from "./lib/orders";
 import { getReviews } from "./lib/review";
+import { getForecasts } from "./lib/forecast";
 import { getResearch } from "./lib/stocklist";
 import { fetchMovers } from "./lib/scanner";
 
@@ -414,7 +415,10 @@ export function createApp() {
     return c.json({ positions: rows.results, source });
   });
 
-  app.get("/api/research", async (c) => c.json(await getResearch(c.env)));
+  app.get("/api/research", async (c) => {
+    const [research, forecasts] = await Promise.all([getResearch(c.env), getForecasts(c.env)]);
+    return c.json({ ...research, claude: forecasts });
+  });
 
   app.use("/api/bot/*", async (c, next) => {
     if (!requirePermission(c.get("user"), "paper_trade")) {

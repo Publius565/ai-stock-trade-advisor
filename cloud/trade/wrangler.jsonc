@@ -23,6 +23,8 @@
   // The bot ticks every 5 minutes and does nothing while the market is closed.
   // The second schedule watches the bot and starts the daily review: WATCH_CRON in src/worker/lib/watch.ts.
   "triggers": { "crons": ["*/5 * * * *", "7,22,37,52 * * * *"] },
+  // Labels news for the research page. Runs on Cloudflare even in local development.
+  "ai": { "binding": "AI" },
   // Sends the daily review and failure alerts to the owner's own login address.
   "send_email": [{ "name": "REVIEW_EMAIL" }],
   "ratelimits": [

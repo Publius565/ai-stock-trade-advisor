@@ -1,5 +1,7 @@
 import type { Env } from "../types";
 import { emailOn, emailProblem, sendEmail, type Mail } from "./email";
+import { isForecastTime, runForecasts } from "./forecast";
+import { collectNews } from "./news";
 import { runReviews } from "./review";
 import { recordDay } from "./scorecard";
 import { ensureStockList } from "./stocklist";
@@ -16,24 +18,23 @@ const FAILING_SECONDS = 10 * 60;
 const SILENT_SECONDS = 20 * 60;
 
 export async function runWatch(env: Env, scheduledAt: Date): Promise<void> {
-  try {
-    await watchBots(env, scheduledAt);
-  } catch (e) {
-    console.error(JSON.stringify({ event: "watch_failed", message: e instanceof Error ? e.message : String(e) }));
-  }
-  try {
-    const note = await recordDay(env, scheduledAt);
-    if (note.startsWith("recorded")) console.log(JSON.stringify({ event: "scorecard", note }));
-  } catch (e) {
-    console.error(JSON.stringify({ event: "scorecard_failed", message: e instanceof Error ? e.message : String(e) }));
-  }
-  if (isReviewTime(scheduledAt)) await runReviews(env, scheduledAt);
-  try {
-    const note = await ensureStockList(env, env.ALPACA_API_KEY ? new Date() : scheduledAt);
-    if (note !== "nothing to do") console.log(JSON.stringify({ event: "stock_list", note }));
-  } catch (e) {
-    console.error(JSON.stringify({ event: "stock_list_failed", message: e instanceof Error ? e.message : String(e) }));
-  }
+  const now = env.ALPACA_API_KEY ? new Date() : scheduledAt;
+  // Each on its own, so one that fails never holds up the next.
+  const step = async (event: string, quiet: RegExp, run: () => Promise<string | void>) => {
+    try {
+      const note = await run();
+      if (note && !quiet.test(note)) console.log(JSON.stringify({ event, note }));
+    } catch (e) {
+      console.error(JSON.stringify({ event: `${event}_failed`, message: e instanceof Error ? e.message : String(e) }));
+    }
+  };
+  await step("watch", /^$/, () => watchBots(env, scheduledAt));
+  await step("scorecard", /^(not|nothing)/, () => recordDay(env, scheduledAt));
+  if (isReviewTime(scheduledAt)) await step("reviews", /^$/, () => runReviews(env, scheduledAt));
+  await step("stock_list", /^nothing/, () => ensureStockList(env, now));
+  // Every evening, weekends included. News already stored is not fetched again.
+  if (scheduledAt.getUTCHours() === 22) await step("news", /^(not|0 stored, 0)/, () => collectNews(env, now));
+  if (isForecastTime(scheduledAt)) await step("forecasts", /^$/, () => runForecasts(env, now));
 }
 
 /**
