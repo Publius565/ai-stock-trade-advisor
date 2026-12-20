@@ -42,7 +42,7 @@ export class AlpacaBroker implements Broker {
     private dataPlan: "basic" | "plus" = "basic",
   ) {}
 
-  private async request<T>(url: string, init: RequestInit = {}): Promise<T> {
+  async request<T>(url: string, init: RequestInit = {}, timeoutMs = TIMEOUT_MS): Promise<T> {
     const res = await fetch(url, {
       ...init,
       // A redirect is an error here: never send the keys to another address.
@@ -52,7 +52,7 @@ export class AlpacaBroker implements Broker {
         "APCA-API-SECRET-KEY": this.secretKey,
         "Content-Type": "application/json",
       },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const text = await res.text();
     let data: unknown = null;
@@ -94,7 +94,8 @@ export class AlpacaBroker implements Broker {
   async placeOrder(input: PlaceOrderInput): Promise<PlaceOrderResult> {
     const body: Record<string, unknown> = {
       symbol: input.symbol.toUpperCase(),
-      qty: String(input.quantity),
+      // Up to 9 decimals, and never in the 1e-7 form.
+      qty: input.quantity.toFixed(9).replace(/\.?0+$/, ""),
       side: input.side,
       type: input.order_type,
       time_in_force: "day",
@@ -168,7 +169,8 @@ export class AlpacaBroker implements Broker {
     if (session === "overnight") {
       return this.dataPlan === "plus" ? "boats" : "overnight";
     }
-    return this.dataPlan === "plus" ? "sip" : "iex";
+    // One exchange's quotes (iex) can be far from the real price. This is all of them, 15 minutes late.
+    return this.dataPlan === "plus" ? "sip" : "delayed_sip";
   }
 
   async getQuotes(
@@ -193,10 +195,10 @@ export class AlpacaBroker implements Broker {
   }
 
   /** Latest price and previous close, for the scanner page. */
-  async getSnapshots(symbols: string[], session: Session) {
+  async getSnapshots(symbols: string[]) {
     const params = new URLSearchParams({
       symbols: symbols.join(","),
-      feed: this.feed(session),
+      feed: this.dataPlan === "plus" ? "sip" : "iex",
     });
     return this.request<
       Record<

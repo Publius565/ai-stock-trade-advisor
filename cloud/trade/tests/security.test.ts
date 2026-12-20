@@ -3,7 +3,7 @@ import { createApp } from "../src/worker/app";
 import worker from "../src/worker/index";
 import { AlpacaBroker } from "../src/worker/lib/alpaca";
 import { fetchMovers } from "../src/worker/lib/scanner";
-import { runReviews } from "../src/worker/lib/review";
+import { askClaude } from "../src/worker/lib/claude";
 import { fromOwnPages, signInMail, ticker } from "../src/worker/lib/security";
 import { mailHtml } from "../src/worker/lib/email";
 import { WATCH_CRON } from "../src/worker/lib/watch";
@@ -191,7 +191,7 @@ describe("permission", () => {
   it("is needed for everything about the trading account", async () => {
     const cookie = await signIn();
     await env.DB.prepare(`UPDATE app_memberships SET permissions_json = '{}' WHERE user_id = ?`).bind(USER).run();
-    const open = ["/api/profile", "/api/watchlists", "/api/watchlists/:id", "/api/watchlists/:id/symbols", "/api/watchlists/:id/symbols/:symbol", "/api/sessions"];
+    const open = ["/api/profile", "/api/watchlists", "/api/watchlists/:id", "/api/watchlists/:id/symbols", "/api/watchlists/:id/symbols/:symbol", "/api/sessions", "/api/research"];
     const routes = createApp().routes.filter((r) => r.method !== "ALL" && !/^\/api\/(health$|auth\/)/.test(r.path));
     const trading = routes.filter((r) => !open.includes(r.path));
     expect(trading.length).toBeGreaterThan(10);
@@ -258,6 +258,18 @@ describe("the record", () => {
     expect(logs[4]).toMatchObject({ user: USER });
   });
 
+  it("includes the profile the bot trades by, and selling everything", async () => {
+    const cookie = await signIn();
+    await call("PUT", "/api/profile", { cookie, body: { risk_tolerance: "aggressive", portfolio_value: 5000 } });
+    await call("POST", "/api/bot/sell-out", { cookie });
+    await call("POST", "/api/bot/keep-stocks", { cookie });
+    expect(logs.slice(1)).toMatchObject([
+      { event: "profile_saved", user: USER, risk: "aggressive", portfolio: 5000 },
+      { event: "bot_sell_out", user: USER, ok: false },
+      { event: "bot_keep_stocks", user: USER, ok: false },
+    ]);
+  });
+
   it("has no sign-out for someone who was not signed in, and keeps a failed start", async () => {
     expect((await call("POST", "/api/auth/logout")).status).toBe(200);
     expect(logs).toEqual([]);
@@ -303,13 +315,8 @@ describe("outside services", () => {
     });
     env.ALPHA_VANTAGE_API_KEY = "k";
     await expect(fetchMovers(env, USER)).rejects.toThrow(/302/);
-    env.ANTHROPIC_API_KEY = "k";
-    const cookie = await signIn();
-    await call("POST", "/api/bot/start", { cookie, body: {} });
-    const t = Math.floor(Date.now() / 1000) + 60;
-    await env.DB.prepare(`INSERT INTO trade_decisions (user_id, broker, decided_at, session, symbol, action, reason) VALUES (?, 'mock', ?, 'regular', 'SPY', 'hold', 'x')`).bind(USER, t).run();
-    vi.setSystemTime(t * 1000 + 1000);
-    await runReviews(env, new Date());
+    const answer = await askClaude("k", { system: "s", prompt: "p", schema: {}, maxTokens: 10, timeoutMs: 1000 });
+    expect(answer).toMatchObject({ cost: 0, error: expect.stringMatching(/302/) });
     expect(seen.map(([url]) => new URL(url).hostname)).toEqual(["www.alphavantage.co", "api.anthropic.com"]);
     for (const [url, init] of seen) expect(init.redirect, url).toBe("manual");
   });

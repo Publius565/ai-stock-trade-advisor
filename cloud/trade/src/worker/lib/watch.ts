@@ -1,7 +1,11 @@
 import type { Env } from "../types";
 import { emailOn, emailProblem, sendEmail, type Mail } from "./email";
 import { deleteOldSessions } from "./auth";
+import { isForecastTime, runForecasts } from "./forecast";
+import { collectNews } from "./news";
 import { runReviews } from "./review";
+import { recordDay } from "./scorecard";
+import { ensureStockList } from "./stocklist";
 
 /**
  * Runs apart from the bot's 5-minute checks, so it still works when those fail, are cut
@@ -15,26 +19,33 @@ const FAILING_SECONDS = 10 * 60;
 const SILENT_SECONDS = 20 * 60;
 
 export async function runWatch(env: Env, scheduledAt: Date): Promise<void> {
-  try {
-    await watchBots(env, scheduledAt);
-  } catch (e) {
-    console.error(JSON.stringify({ event: "watch_failed", message: e instanceof Error ? e.message : String(e) }));
-  }
-  try {
-    await deleteOldSessions(env.DB, Math.floor(Date.now() / 1000));
-  } catch (e) {
-    console.error(JSON.stringify({ event: "session_cleanup_failed", message: e instanceof Error ? e.message : String(e) }));
-  }
-  if (isReviewTime(scheduledAt)) await runReviews(env, scheduledAt);
+  const now = env.ALPACA_API_KEY ? new Date() : scheduledAt;
+  // Each on its own, so one that fails never holds up the next.
+  const step = async (event: string, quiet: RegExp, run: () => Promise<string | void>) => {
+    try {
+      const note = await run();
+      if (note && !quiet.test(note)) console.log(JSON.stringify({ event, note }));
+    } catch (e) {
+      console.error(JSON.stringify({ event: `${event}_failed`, message: e instanceof Error ? e.message : String(e) }));
+    }
+  };
+  await step("watch", /^$/, () => watchBots(env, scheduledAt));
+  await step("session_cleanup", /^$/, () => deleteOldSessions(env.DB, Math.floor(Date.now() / 1000)));
+  await step("scorecard", /^(not|nothing)/, () => recordDay(env, scheduledAt));
+  if (isReviewTime(scheduledAt)) await step("reviews", /^$/, () => runReviews(env, scheduledAt));
+  await step("stock_list", /^nothing/, () => ensureStockList(env, now));
+  // Every evening, weekends included. News already stored is not fetched again.
+  if (scheduledAt.getUTCHours() === 22) await step("news", /^(not|0 stored, 0)/, () => collectNews(env, now));
+  if (isForecastTime(scheduledAt)) await step("forecasts", /^$/, () => runForecasts(env, now));
 }
 
 /**
- * After the 4 PM ET close in both winter and summer time, and before the 8 PM start of
- * the next trading day. The first slot normally does it; the rest are second chances.
+ * After the 4 PM ET close and the day's scorecard entry, in both winter and summer time,
+ * and before 8 PM. The first slot normally does it; the rest are second chances.
  */
 export function isReviewTime(at: Date): boolean {
   const weekday = at.getUTCDay() >= 1 && at.getUTCDay() <= 5;
-  return weekday && [21, 22].includes(at.getUTCHours()) && [22, 52].includes(at.getUTCMinutes());
+  return weekday && ((at.getUTCHours() === 21 && at.getUTCMinutes() === 52) || at.getUTCHours() === 22);
 }
 
 type Watched = {

@@ -20,15 +20,10 @@ export type SessionInfo = {
   session: Session;
   /** The trading day this moment belongs to; overnight belongs to the next morning. */
   tradeDate: string;
-  /** Trading or usable quotes are about to stop, or already have: exit, do not enter. */
-  closingSoon: boolean;
 };
-
-export const ALL_SESSIONS: Session[] = ["overnight", "pre_market", "regular", "after_hours"];
 
 const OVERNIGHT_START = 20 * 60;
 const OVERNIGHT_END = 4 * 60;
-const FLATTEN_LEAD_MINUTES = 30;
 
 const ET = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/New_York",
@@ -62,12 +57,7 @@ function toMinutes(clock: string): number {
   return Number(digits.slice(0, 2)) * 60 + Number(digits.slice(2, 4));
 }
 
-/** `traded` lists the sessions with usable quotes; the bot leaves before one without. */
-export function classifySession(
-  now: Date,
-  calendar: CalendarDay[],
-  traded: Session[] = ALL_SESSIONS,
-): SessionInfo {
+export function classifySession(now: Date, calendar: CalendarDay[]): SessionInfo {
   const { date, minutes } = easternTime(now);
   const tomorrow = addDays(date, 1);
   const today = calendar.find((d) => d.date === date);
@@ -77,10 +67,9 @@ export function classifySession(
     return {
       session: tomorrowTrades ? "overnight" : "closed",
       tradeDate: tomorrow,
-      closingSoon: false,
     };
   }
-  if (!today) return { session: "closed", tradeDate: date, closingSoon: false };
+  if (!today) return { session: "closed", tradeDate: date };
 
   const open = toMinutes(today.open);
   const close = toMinutes(today.close);
@@ -91,14 +80,5 @@ export function classifySession(
   else if (minutes < toMinutes(today.session_close)) session = "after_hours";
   else session = "closed";
 
-  const beforeBreak = !tomorrowTrades && minutes >= close - FLATTEN_LEAD_MINUTES;
-  const beforeQuoteGap =
-    !traded.includes(session) ||
-    (session === "overnight" &&
-      !traded.includes("pre_market") &&
-      minutes >= OVERNIGHT_END - FLATTEN_LEAD_MINUTES) ||
-    (session === "regular" &&
-      !traded.includes("after_hours") &&
-      minutes >= close - FLATTEN_LEAD_MINUTES);
-  return { session, tradeDate: date, closingSoon: beforeBreak || beforeQuoteGap };
+  return { session, tradeDate: date };
 }

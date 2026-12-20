@@ -9,6 +9,7 @@ import { ScannerPage } from "./pages/ScannerPage";
 import { TradePage } from "./pages/TradePage";
 import { PositionsPage } from "./pages/PositionsPage";
 import { BotPage } from "./pages/BotPage";
+import { ResearchPage } from "./pages/ResearchPage";
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -36,6 +37,7 @@ function Shell({ children }: { children: React.ReactNode }) {
             Home
           </NavLink>
           <NavLink to="/bot">Bot</NavLink>
+          <NavLink to="/research">Research</NavLink>
           <NavLink to="/trade">Trade</NavLink>
           <NavLink to="/positions">Positions</NavLink>
           <NavLink to="/profile">Profile</NavLink>
@@ -72,6 +74,7 @@ export function App() {
               <Routes>
                 <Route path="/" element={<DashboardPage />} />
                 <Route path="/bot" element={<BotPage />} />
+                <Route path="/research" element={<ResearchPage />} />
                 <Route path="/profile" element={<ProfilePage />} />
                 {/* Left out of the menu: the bot uses neither of these. */}
                 <Route path="/watchlist" element={<WatchlistPage />} />

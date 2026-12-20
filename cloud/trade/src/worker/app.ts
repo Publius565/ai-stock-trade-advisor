@@ -2,19 +2,21 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { secureHeaders } from "hono/secure-headers";
 import type { Context } from "hono";
-import type { AuthUser, Env, TradeProfile } from "./types";
+import type { AuthUser, Env } from "./types";
 import { AuthService, requirePermission } from "./lib/auth";
 import {
   currentSession,
   getConfig,
+  getProfile,
   getScorecard,
-  parseSettings,
+  hasEnded,
+  keepStocks,
   recentDecisions,
-  saveSettings,
+  sellOut,
   startBot,
   stopBot,
 } from "./lib/bot";
-import { assertPaperOnly, brokerName, createBroker, tradedSessions } from "./lib/broker";
+import { assertPaperOnly, brokerName, createBroker } from "./lib/broker";
 import { newId } from "./lib/crypto";
 import {
   orderProblem,
@@ -24,6 +26,8 @@ import {
   syncPositions,
 } from "./lib/orders";
 import { getReviews } from "./lib/review";
+import { getForecasts } from "./lib/forecast";
+import { getResearch } from "./lib/stocklist";
 import { fetchMovers } from "./lib/scanner";
 import {
   audit,
@@ -180,30 +184,7 @@ export function createApp() {
     return c.json({ ok: true });
   });
 
-  app.get("/api/profile", async (c) => {
-    const user = c.get("user");
-    const row = await c.env.DB.prepare(
-      `SELECT user_id, risk_tolerance, investment_goals, max_position_pct,
-              stop_loss_pct, take_profit_pct, portfolio_value
-       FROM trade_profiles WHERE user_id = ?`,
-    )
-      .bind(user.id)
-      .first<TradeProfile>();
-    if (!row) {
-      return c.json({
-        profile: {
-          user_id: user.id,
-          risk_tolerance: "moderate" as const,
-          investment_goals: null,
-          max_position_pct: 0.1,
-          stop_loss_pct: 0.05,
-          take_profit_pct: 0.15,
-          portfolio_value: 100000,
-        },
-      });
-    }
-    return c.json({ profile: row });
-  });
+  app.get("/api/profile", async (c) => c.json({ profile: await getProfile(c.env.DB, c.get("user").id) }));
 
   app.put("/api/profile", async (c) => {
     const user = c.get("user");
@@ -213,10 +194,10 @@ export function createApp() {
       return c.json({ error: "invalid risk_tolerance" }, 400);
     }
     const goals = optionalText(body.investment_goals, "investment_goals", 2000);
-    const maxPosition = number(body.max_position_pct ?? 0.1, "max_position_pct", 0.01, 1);
+    const maxPosition = number(body.max_position_pct ?? 0.1, "The most in one stock", 0.01, 1);
+    const portfolio = number(body.portfolio_value ?? 100000, "The amount to invest", 1000, 1_000_000);
     const stopLoss = number(body.stop_loss_pct ?? 0.05, "stop_loss_pct", 0.001, 1);
     const takeProfit = number(body.take_profit_pct ?? 0.15, "take_profit_pct", 0.001, 10);
-    const portfolio = number(body.portfolio_value ?? 100000, "portfolio_value", 1000, 1_000_000);
     await c.env.DB.prepare(
       `INSERT INTO trade_profiles (
          user_id, risk_tolerance, investment_goals, max_position_pct,
@@ -241,6 +222,7 @@ export function createApp() {
         portfolio,
       )
       .run();
+    audit(c, "profile_saved", { risk, maxPosition, portfolio }); // the bot trades by these
     return c.json({ ok: true });
   });
 
@@ -473,13 +455,14 @@ export function createApp() {
     return c.json({ positions: rows.results, source });
   });
 
+  app.get("/api/research", async (c) => {
+    const [research, forecasts] = await Promise.all([getResearch(c.env), getForecasts(c.env)]);
+    return c.json({ ...research, claude: forecasts });
+  });
+
   app.get("/api/bot/status", async (c) => {
     const user = c.get("user");
     const config = await getConfig(c.env.DB, user.id);
-    const [scorecard, decisions] = await Promise.all([
-      getScorecard(c.env.DB, config),
-      recentDecisions(c.env.DB, user.id, c.req.query("trades") === "1"),
-    ]);
     // Keys may be gone on purpose. The page, and its Stop button, must still work.
     let broker: string | null = null;
     let setupProblem: string | undefined;
@@ -488,30 +471,22 @@ export function createApp() {
     } catch (e) {
       setupProblem = (e as Error).message;
     }
-    return c.json({
-      config,
-      broker,
-      setup_problem: setupProblem,
-      traded_sessions: tradedSessions(c.env),
-      scorecard,
-      decisions,
-    });
+    // The live value is a bonus: without it the page shows the last close.
+    let equity: number | null = null;
+    if (config.run_capital != null && config.run_broker === broker && !(await hasEnded(c.env.DB, config))) {
+      equity = await createBroker(c.env, user.id)
+        .then((b) => b.getAccount())
+        .then((a) => a.equity ?? null, () => null);
+    }
+    const [scorecard, decisions, profile] = await Promise.all([
+      getScorecard(c.env.DB, config, equity),
+      recentDecisions(c.env.DB, user.id, c.req.query("trades") === "1"),
+      getProfile(c.env.DB, user.id),
+    ]);
+    return c.json({ config, broker, setup_problem: setupProblem, profile, scorecard, decisions });
   });
 
   app.get("/api/bot/reviews", async (c) => c.json(await getReviews(c.env, c.get("user").id)));
-
-  app.put("/api/bot/settings", async (c) => {
-    const user = c.get("user");
-    const settings = parseSettings(await readBody(c));
-    if (typeof settings === "string") return c.json({ error: settings }, 400);
-    const config = await getConfig(c.env.DB, user.id);
-    if (config.enabled) {
-      return c.json({ error: "Stop the bot before changing its settings" }, 409);
-    }
-    await saveSettings(c.env.DB, user.id, settings);
-    audit(c, "bot_settings_saved", settings);
-    return c.json({ ok: true });
-  });
 
   app.post("/api/bot/start", async (c) => {
     // The page always sends a body, but Start without one means "continue this run".
@@ -522,6 +497,18 @@ export function createApp() {
       throw e;
     });
     audit(c, "bot_start", { new_run: newRun, ok: result.ok });
+    return result.ok ? c.json(result) : c.json({ error: result.error }, 409);
+  });
+
+  app.post("/api/bot/sell-out", async (c) => {
+    const result = await sellOut(c.env, c.get("user").id, new Date());
+    audit(c, "bot_sell_out", { ok: result.ok });
+    return result.ok ? c.json(result) : c.json({ error: result.error }, 409);
+  });
+
+  app.post("/api/bot/keep-stocks", async (c) => {
+    const result = await keepStocks(c.env, c.get("user").id, new Date());
+    audit(c, "bot_keep_stocks", { ok: result.ok });
     return result.ok ? c.json(result) : c.json({ error: result.error }, 409);
   });
 

@@ -1,7 +1,7 @@
 import type { Env, Mover } from "../types";
 import { AlpacaBroker } from "./alpaca";
-import { currentSession, getConfig } from "./bot";
 import { createBroker } from "./broker";
+import { latestStockList } from "./stocklist";
 
 const MOCK_MOVERS: Mover[] = [
   { symbol: "NVDA", change_pct: 4.2, price: 875.1, volume: 42_000_000, overnight_tradable: null },
@@ -12,7 +12,7 @@ const MOCK_MOVERS: Mover[] = [
 ];
 
 /**
- * With Alpaca keys: the bot's own symbols, biggest move first, real prices only.
+ * With Alpaca keys: the most-traded stocks on the monthly list, biggest move first, real prices only.
  * Otherwise Alpha Vantage's market movers if keyed, else invented sample data.
  * A failing real source is an error; it never falls back to invented prices.
  */
@@ -23,12 +23,11 @@ export async function fetchMovers(
   const now = new Date();
   const broker = await createBroker(env, userId, now);
   if (broker instanceof AlpacaBroker) {
-    const [{ session }, { symbols }] = await Promise.all([
-      currentSession(broker, now),
-      getConfig(env.DB, userId),
-    ]);
+    const list = await latestStockList(env.DB, broker.name);
+    const symbols = (list?.items ?? []).slice(0, 12).map((x) => x.symbol);
+    if (!symbols.length) return { source: "alpaca", movers: [] };
     const [snapshots, assets] = await Promise.all([
-      broker.getSnapshots(symbols, session),
+      broker.getSnapshots(symbols),
       Promise.all(symbols.map((s) => broker.getAsset(s))),
     ]);
     const movers = symbols.flatMap((symbol, i): Mover[] => {

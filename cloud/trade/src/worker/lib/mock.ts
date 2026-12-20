@@ -193,6 +193,18 @@ function mockCalendar(now: Date): CalendarDay[] {
   return days;
 }
 
+/** Invented companies for the monthly list. Their prices drift enough for trends to appear. */
+export const MOCK_STOCKS = Array.from({ length: 170 }, (_, i) => {
+  const letter = (n: number) => String.fromCharCode(65 + (n % 26));
+  const symbol = `Z${letter(Math.floor(i / 26))}${letter(i)}`;
+  return { symbol, name: `Invented Company ${symbol}`, fractionable: i % 10 !== 0 };
+});
+
+/** The invented price at the 4 PM Eastern close, near enough. */
+export function mockClose(symbol: string, date: string): number {
+  return cents(mockMid(symbol, new Date(`${date}T21:00:00Z`)));
+}
+
 function mockMid(symbol: string, now: Date): number {
   let hash = 0;
   for (let i = 0; i < symbol.length; i++) {
@@ -204,7 +216,9 @@ function mockMid(symbol: string, now: Date): number {
   const wave =
     0.008 * Math.sin((hours / 5) * 2 * Math.PI + phase) +
     0.003 * Math.sin((hours / 1.3) * 2 * Math.PI + phase * 2);
-  return base * (1 + wave);
+  const days = hours / 24;
+  const drift = 0.3 * Math.sin((days / (250 + (hash % 400))) * 2 * Math.PI + phase * 3);
+  return base * (1 + drift) * (1 + wave);
 }
 
 function cents(x: number): number {
