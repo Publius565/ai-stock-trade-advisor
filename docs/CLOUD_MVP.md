@@ -1,5 +1,7 @@
 # Cloudflare Trade MVP — Runbook
 
+> **Superseded (2026-12-19):** Agent Green now has its own database and login, separate from Publiusly. See [cloud/trade/README.md](../cloud/trade/README.md). The notes below are history.
+
 Cloud agent–executable MVP for Agent Green on Cloudflare (local Wrangler). Desktop Python app is unchanged.
 
 ## Quick start
