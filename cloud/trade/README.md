@@ -39,9 +39,10 @@ With Alpaca keys the bot always uses the real time. On the simulated broker you 
 - `src/worker/lib/session.ts`: overnight, pre-market, regular, after-hours
 - `src/worker/lib/alpaca.ts`, `mock.ts`: real paper broker, simulated broker
 - `src/worker/lib/orders.ts`: stores, sends and follows up orders
-- `src/worker/lib/review.ts`: the daily review written by Claude
+- `src/worker/lib/review.ts`: the review written by Claude
 - `src/worker/lib/news.ts`, `forecast.ts`: labelled headlines, and Claude's weekly forecasts on trial
 - `src/worker/lib/claude.ts`: the one place that calls Claude, with the spending limit
+- `src/worker/lib/changes.ts`: the email after each monthly change
 - `src/worker/lib/watch.ts`: failure alerts, and when the review and stock list run
 - `src/worker/lib/security.ts`: checks on every request, input checks, the security log
 - `src/worker/lib/stocklist.ts`, `market.ts`: the monthly list of most-traded stocks, and the past prices behind it
@@ -58,12 +59,12 @@ Rules and the frameworks behind them are in the [security standard](../../docs/S
 - **Each sign-in** sends the owner an email, if email is set up.
 - **The log** has one line for each sign-in, failed sign-in, refusal, sign-out, profile change, bot start, stop or sell-out, and manual order. It never has passwords, tokens, keys or email addresses. Read it with `npx wrangler tail` or in the Cloudflare dashboard.
 
-## Daily review
+## Reviews
 
-After the 4 PM ET close, Claude reads the day's figures and writes a short summary for the Bot page. It is off until `ANTHROPIC_API_KEY` is set.
+After the last close of each week, and on any day the bot trades, Claude reads the figures and writes a short summary for the Bot page. It is off until `ANTHROPIC_API_KEY` is set.
 
 - **It cannot trade.** Claude gets figures the app has worked out, has no tools, and its answer is only stored and shown.
-- **Its own schedule.** It runs on the watch schedule, apart from the bot's checks, so a slow or failed review does not hold up trading. Days without trading are skipped, and a failed day is covered by the next review.
+- **Its own schedule.** It runs on the watch schedule, apart from the bot's checks, so a slow or failed review does not hold up trading. A failed review is tried again, and then covered by the next one.
 - **Spending limit: $10 a calendar month** (`MONTHLY_CAP_USD`), shared with the forecasts below. The most a call can cost is set aside before it is made. Prices are in `claude.ts` next to the model name: change both together.
 - **What is sent:** orders, prices, counts, limits and results. No names, email addresses, account numbers or keys.
 
@@ -83,11 +84,11 @@ Each evening the app stores headlines for the 100 listed stocks from Alpaca, and
 
 **The bot does not use any of this.** It is there to find out whether the forecasts are worth anything.
 
-It needs `ANTHROPIC_API_KEY`, and shares the daily review's $10 monthly limit. News labels use a small part of Cloudflare AI's free daily allowance. Cloudflare AI has no local version: in local development it runs on your Cloudflare account, but only when Alpaca keys are set.
+It needs `ANTHROPIC_API_KEY`, and shares the reviews' $10 monthly limit. News labels use a small part of Cloudflare AI's free daily allowance. Cloudflare AI has no local version: in local development it runs on your Cloudflare account, but only when Alpaca keys are set.
 
 ## Email
 
-Optional. Reviews and failure alerts go to the owner's login address. While the bot is running, one email is sent when checks have failed for 10 minutes or have not finished for 20, and one when they recover.
+Optional. Reviews, failure alerts and a note after each monthly change go to the owner's login address. While the bot is running, one email is sent when checks have failed for 10 minutes or have not finished for 20, and one when they recover.
 
 1. Set up a sending domain: `npx wrangler email sending enable <subdomain>`. **Use a subdomain kept for this.** If the name has no DMARC record, Cloudflare adds one that rejects unauthenticated mail, which can block normal email sent from the same name.
 2. Set `REVIEW_EMAIL_FROM` with `npx wrangler secret put` to an address on it.
