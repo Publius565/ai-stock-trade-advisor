@@ -40,6 +40,8 @@ With Alpaca keys the bot always uses the real time. On the simulated broker you 
 - `src/worker/lib/alpaca.ts`, `mock.ts`: real paper broker, simulated broker
 - `src/worker/lib/orders.ts`: stores, sends and follows up orders
 - `src/worker/lib/review.ts`: the daily review written by Claude
+- `src/worker/lib/news.ts`, `forecast.ts`: labelled headlines, and Claude's weekly forecasts on trial
+- `src/worker/lib/claude.ts`: the one place that calls Claude, with the spending limit
 - `src/worker/lib/watch.ts`: failure alerts, and when the review and stock list run
 - `src/worker/lib/stocklist.ts`, `market.ts`: the monthly list of most-traded stocks, and the past prices behind it
 - `migrations/`: database schema
@@ -51,7 +53,7 @@ After the 4 PM ET close, Claude reads the day's figures and writes a short summa
 
 - **It cannot trade.** Claude gets figures the app has worked out, has no tools, and its answer is only stored and shown.
 - **Its own schedule.** It runs on the watch schedule, apart from the bot's checks, so a slow or failed review does not hold up trading. Days without trading are skipped, and a failed day is covered by the next review.
-- **Spending limit: $10 a calendar month** (`MONTHLY_CAP_USD`). The most a call can cost is set aside before it is made. Prices are in `review.ts` next to the model name: change both together.
+- **Spending limit: $10 a calendar month** (`MONTHLY_CAP_USD`), shared with the forecasts below. The most a call can cost is set aside before it is made. Prices are in `claude.ts` next to the model name: change both together.
 - **What is sent:** orders, prices, counts, limits and results. No names, email addresses, account numbers or keys.
 
 To host it, set the key with `npx wrangler secret put ANTHROPIC_API_KEY`.
@@ -63,6 +65,14 @@ curl "http://127.0.0.1:8787/cdn-cgi/local/scheduled?cron=7,22,37,52+*+*+*+*&time
 ```
 
 The time must be a weekday at 21:52 UTC, or 22:07 to 22:52. This calls Claude for real if your `.dev.vars` has a key.
+
+## Forecasts, on trial
+
+Each evening the app stores headlines for the 100 listed stocks from Alpaca, and a model on Cloudflare AI labels them good, bad or neutral. Each Friday, Claude says how likely each stock is to do better than the middle of the list over the next week. The app checks a week later and shows the record on the Research page.
+
+**The bot does not use any of this.** It is there to find out whether the forecasts are worth anything.
+
+It needs `ANTHROPIC_API_KEY`, and shares the daily review's $10 monthly limit. News labels use a small part of Cloudflare AI's free daily allowance. Cloudflare AI has no local version: in local development it runs on your Cloudflare account, but only when Alpaca keys are set.
 
 ## Email
 

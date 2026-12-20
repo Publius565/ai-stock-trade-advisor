@@ -3,6 +3,7 @@ import { getConfig, getScorecard, type BotConfig } from "./bot";
 import { newId } from "./crypto";
 import { emailOn, emailProblem, sendEmail, sign, usd, type Mail } from "./email";
 import { addDays, easternTime } from "./session";
+import { askClaude, CAP_REACHED, MODEL, MONTHLY_CAP_USD, monthStart, mostItCanCost, SPENT_SQL, spentThisMonth } from "./claude";
 import { createMarket } from "./market";
 import { MOMENTUM_SHARE, RULES } from "./strategy";
 
@@ -12,12 +13,6 @@ import { MOMENTUM_SHARE, RULES } from "./strategy";
  * Nothing in this file may place an order or change a setting.
  */
 
-/** Blake's limit for this app. Reviews pause when the next one could pass it. */
-export const MONTHLY_CAP_USD = 10;
-export const MODEL = "claude-opus-5-5";
-/** Dollars per token for MODEL, checked 2026-12-20. Change both together. */
-const PRICE = { input: 4 / 1e6, output: 20 / 1e6 };
-const CAP_REACHED = `The $${MONTHLY_CAP_USD} monthly limit is reached. Reviews start again next month`;
 const MAX_OUTPUT_TOKENS = 8000;
 const TIMEOUT_MS = 180_000;
 const PENDING_SECONDS = 10 * 60;
@@ -129,15 +124,16 @@ export async function reviewDay(env: Env, userId: string, at: Date): Promise<str
   if (!facts) return "nothing to review";
 
   const prompt = `Review this period.\n\n${JSON.stringify(facts.data)}`;
-  // A token is never shorter than one byte, so this is more than the call can cost.
-  const bytes = new TextEncoder().encode(SYSTEM + prompt + JSON.stringify(SCHEMA)).length;
-  const most = (bytes + 2000) * PRICE.input + MAX_OUTPUT_TOKENS * PRICE.output;
+  const question = { system: SYSTEM, prompt, schema: SCHEMA, maxTokens: MAX_OUTPUT_TOKENS, timeoutMs: TIMEOUT_MS };
+  const most = mostItCanCost(question);
 
   const id = newId("rev");
   const claimed = await claim(db, { id, userId, broker, period, most });
   if (claimed !== true) return claimed;
 
-  const outcome = await askClaude(env.ANTHROPIC_API_KEY!, prompt, most);
+  const { cost, text, error } = await askClaude(env.ANTHROPIC_API_KEY!, question);
+  const review = text == null ? null : parseReview(text);
+  const outcome = { cost, review, error: error ?? (review ? undefined : "Claude's answer was not in the expected form") };
   await db
     .prepare(
       `UPDATE trade_reviews SET status = ?, cost_usd = ?, figures_json = ?, review_json = ?, error = ? WHERE id = ?`,
@@ -174,13 +170,13 @@ async function claim(
                SELECT 1 FROM trade_reviews WHERE user_id = ? AND broker = ? AND trade_date = ? AND status = 'done')
          AND NOT EXISTS (
                SELECT 1 FROM trade_reviews WHERE user_id = ? AND status = 'pending' AND created_at > ?)
-         AND (SELECT COALESCE(SUM(cost_usd), 0) FROM trade_reviews WHERE created_at >= ?) + ? <= ?`,
+         AND ${SPENT_SQL} + ? <= ?`,
     )
     .bind(
       c.id, c.userId, c.broker, tradeDate, wall, start, end, MODEL, c.most,
       c.userId, c.broker, tradeDate,
       c.userId, wall - PENDING_SECONDS,
-      monthStart(wall), c.most, MONTHLY_CAP_USD,
+      monthStart(wall), monthStart(wall), c.most, MONTHLY_CAP_USD,
     )
     .run();
   if (result.meta.changes) return true;
@@ -196,65 +192,6 @@ async function claim(
     .bind(c.id, c.userId, c.broker, tradeDate, wall, start, end, MODEL, CAP_REACHED, c.userId, tradeDate, CAP_REACHED)
     .run();
   return CAP_REACHED;
-}
-
-/** Calendar month in UTC, which is how the Claude Console counts it. */
-function monthStart(unix: number): number {
-  const d = new Date(unix * 1000);
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000;
-}
-
-async function spentThisMonth(db: D1Database): Promise<number> {
-  const row = await db
-    .prepare(`SELECT COALESCE(SUM(cost_usd), 0) AS spent FROM trade_reviews WHERE created_at >= ?`)
-    .bind(monthStart(Math.floor(Date.now() / 1000)))
-    .first<{ spent: number }>();
-  return row?.spent ?? 0;
-}
-
-async function askClaude(
-  apiKey: string,
-  prompt: string,
-  most: number,
-): Promise<{ cost: number; review?: Review; error?: string }> {
-  // Loaded here so the bot's own checks never spend time on it.
-  const { default: Anthropic } = await import("@anthropic-ai/sdk");
-  // No automatic retries: each could be billed, and only one call was set aside for.
-  const client = new Anthropic({ apiKey, maxRetries: 0, timeout: TIMEOUT_MS });
-  let message;
-  try {
-    message = await client.messages.create({
-      model: MODEL,
-      max_tokens: MAX_OUTPUT_TOKENS,
-      system: SYSTEM,
-      messages: [{ role: "user", content: prompt }],
-      output_config: { effort: "medium", format: { type: "json_schema", schema: SCHEMA } },
-    });
-  } catch (e) {
-    if (e instanceof Anthropic.APIError && typeof e.status === "number") {
-      // Claude answered with an error, so nothing was charged.
-      const hint =
-        e instanceof Anthropic.AuthenticationError
-          ? "the API key was not accepted"
-          : e instanceof Anthropic.RateLimitError
-            ? "too many requests, or the account's own limit is reached"
-            : e.message.slice(0, 200);
-      return { cost: 0, error: `Claude returned error ${e.status}: ${hint}` };
-    }
-    // No answer. It may still have been charged, so keep the full amount counted.
-    return { cost: most, error: "No answer from Claude" };
-  }
-
-  const { usage } = message;
-  const input =
-    usage.input_tokens + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0);
-  const cost = input * PRICE.input + usage.output_tokens * PRICE.output;
-  if (message.stop_reason !== "end_turn") {
-    return { cost, error: `Claude stopped early (${message.stop_reason})` };
-  }
-  const text = message.content.map((b) => (b.type === "text" ? b.text : "")).join("");
-  const review = parseReview(text);
-  return review ? { cost, review } : { cost, error: "Claude's answer was not in the expected form" };
 }
 
 export function parseReview(text: string): Review | null {
