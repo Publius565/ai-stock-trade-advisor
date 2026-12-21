@@ -144,7 +144,7 @@ export function BotPage() {
         )}
       </div>
 
-      {card && <Scorecard card={card} />}
+      {card && <Scorecard card={card} gains={status.gains} />}
       <Reviews />
 
       <div className="panel">
@@ -180,7 +180,9 @@ export function BotPage() {
   );
 }
 
-function Scorecard({ card }: { card: NonNullable<BotStatus["scorecard"]> }) {
+export function Scorecard({ card, gains }: { card: NonNullable<BotStatus["scorecard"]>; gains: BotStatus["gains"] }) {
+  const unrealized = gains?.unrealized ?? null;
+  const realized = gains?.realized ?? null;
   const outside = card.normal && card.close_pct != null && (card.close_pct < card.normal.low_pct || card.close_pct > card.normal.high_pct);
   return (
     <div className="panel">
@@ -190,9 +192,19 @@ function Scorecard({ card }: { card: NonNullable<BotStatus["scorecard"]> }) {
       </p>
       <div className="stat-row">
         <Stat label="Value now" value={usd(card.value)} />
-        <Stat label="Profit" value={`${usd(card.net_pnl)} (${pct(card.net_pct)})`} tone={tone(card.net_pnl)} />
+        <Stat
+          label="Unrealized gain"
+          value={unrealized == null ? "—" : `${usd(unrealized)} (${pct(gains?.unrealized_pct ?? null)})`}
+          tone={tone(unrealized)}
+        />
+        <Stat label="Realized profit" value={realized == null ? "—" : usd(realized)} tone={tone(realized)} />
         <Stat label="Largest fall" value={`${card.max_drawdown_pct.toFixed(1)}%`} />
       </div>
+      <p className="muted small">
+        The unrealized gain is on stocks the bot still holds, against what it paid for them. It is not a profit until they are sold. The realized profit is from stocks sold in this run.
+        {gains && unrealized == null && " The unrealized gain is not known right now, because the broker's prices are missing."}
+        {gains && realized == null && " The realized profit is not known, because more shares of a stock were sold than bought, as after a stock split."}
+      </p>
       {card.last_day ? (
         <>
           <div className="table-scroll">

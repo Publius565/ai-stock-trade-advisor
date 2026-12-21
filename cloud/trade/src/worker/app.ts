@@ -16,7 +16,7 @@ import {
   startBot,
   stopBot,
 } from "./lib/bot";
-import { assertPaperOnly, brokerName, createBroker } from "./lib/broker";
+import { assertPaperOnly, brokerName, createBroker, type BrokerPosition } from "./lib/broker";
 import { newId } from "./lib/crypto";
 import {
   orderProblem,
@@ -27,6 +27,7 @@ import {
 } from "./lib/orders";
 import { getReviews } from "./lib/review";
 import { getForecasts } from "./lib/forecast";
+import { getGains } from "./lib/gains";
 import { getResearch } from "./lib/stocklist";
 import { fetchMovers } from "./lib/scanner";
 import {
@@ -472,19 +473,23 @@ export function createApp() {
     } catch (e) {
       setupProblem = (e as Error).message;
     }
-    // The live value is a bonus: without it the page shows the last close.
+    // The live figures are a bonus: without them the page shows the last close, and no unrealized gain.
     let equity: number | null = null;
+    let positions: BrokerPosition[] | null = null;
     if (config.run_capital != null && config.run_broker === broker && !(await hasEnded(c.env.DB, config))) {
-      equity = await createBroker(c.env, user.id)
-        .then((b) => b.getAccount())
-        .then((a) => a.equity ?? null, () => null);
+      const live = await createBroker(c.env, user.id).catch(() => null);
+      [equity, positions] = await Promise.all([
+        live?.getAccount().then((a) => a.equity ?? null, () => null) ?? null,
+        live?.getPositions().catch(() => null) ?? null,
+      ]);
     }
-    const [scorecard, decisions, profile] = await Promise.all([
+    const [scorecard, gains, decisions, profile] = await Promise.all([
       getScorecard(c.env.DB, config, equity),
+      getGains(c.env.DB, config, positions),
       recentDecisions(c.env.DB, user.id, c.req.query("trades") === "1"),
       getProfile(c.env.DB, user.id),
     ]);
-    return c.json({ config, broker, setup_problem: setupProblem, profile, scorecard, decisions });
+    return c.json({ config, broker, setup_problem: setupProblem, profile, scorecard, gains, decisions });
   });
 
   app.get("/api/bot/reviews", async (c) => c.json(await getReviews(c.env, c.get("user").id)));

@@ -25,8 +25,6 @@ export type BotStatus = {
     risk: Risk;
     capital: number;
     value: number;
-    net_pnl: number;
-    net_pct: number;
     /** The comparison below is as of this close. */
     last_day: string | null;
     close_pct: number | null;
@@ -39,6 +37,8 @@ export type BotStatus = {
     past_test: { per_year_pct: number; worst_drop_pct: number };
     change: { as_of: string; trade_day: string; status: "selling" | "buying" | "done"; note: string | null } | null;
   } | null;
+  /** In dollars, for the current run. Null where a price or a cost is not known. */
+  gains: { unrealized: number | null; unrealized_pct: number | null; realized: number | null } | null;
   decisions: Array<{ id: number; decided_at: number; symbol: string; action: string; reason: string }>;
 };
 
