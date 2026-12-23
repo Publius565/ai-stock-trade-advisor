@@ -1,4 +1,5 @@
 import { createApp } from "./app";
+import { accessProblem } from "./lib/access";
 import { runAllBots } from "./lib/bot";
 import { assertPaperOnly } from "./lib/broker";
 import { runWatch, WATCH_CRON } from "./lib/watch";
@@ -18,6 +19,8 @@ export default {
       url.protocol = "https:";
       return Response.redirect(url.toString(), 308);
     }
+    const refused = await accessProblem(request, env);
+    if (refused) return refused;
     if (url.pathname.startsWith("/api/")) {
       return app.fetch(request, env, ctx);
     }

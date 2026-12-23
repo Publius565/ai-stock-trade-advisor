@@ -63,7 +63,7 @@ The numbers are ASVS 5.0 chapters.
 | Input (V1, V2) | Type, range and size checked on the server. SQL always uses bound values |
 | Browser (V3) | Strict content policy, HTTPS only, locked-down cookies. Changes are accepted only from the app's own pages |
 | Secrets (V13) | Blake enters them. They live only in Cloudflare secrets and the ignored `.dev.vars`. Never in code, logs, errors or chat |
-| Outside services (V13) | A fixed list. The server uses Alpaca's paper and data addresses, Alpha Vantage, the Claude API, Cloudflare Workers AI and Cloudflare Email. Pages load Google Fonts. No address ever comes from user input |
+| Outside services (V13) | A fixed list. The server uses Alpaca's paper and data addresses, Alpha Vantage, the Claude API, Cloudflare Workers AI, Cloudflare Email and Cloudflare Access's public keys. Pages load Google Fonts. No address ever comes from user input |
 | Data (V14) | Private answers are never cached. Claude gets no names, email addresses, account numbers or keys |
 | Packages (V15) | Exact versions in the lockfile, from the npm registry only. Actions pinned to a checked commit |
 | Logs and errors (V16) | Sign-ins, refusals, setting changes and orders are logged, without secrets. Strangers see no error details |

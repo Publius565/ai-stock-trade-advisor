@@ -39,6 +39,7 @@ With Alpaca keys the bot always uses the real time. On the simulated broker you 
 - `src/worker/lib/results.ts`, `src/web/results.ts`: what the Home page charts, and the sums for each time period
 - `src/worker/lib/session.ts`: overnight, pre-market, regular, after-hours
 - `src/worker/lib/alpaca.ts`, `mock.ts`: real paper broker, simulated broker
+- `src/worker/lib/gains.ts`: the unrealized gain on stocks still held, and the realized profit on stocks sold
 - `src/worker/lib/orders.ts`: stores, sends and follows up orders
 - `src/worker/lib/review.ts`: the daily review written by Claude
 - `src/worker/lib/news.ts`, `forecast.ts`: labelled headlines, and Claude's weekly forecasts on trial
@@ -53,9 +54,10 @@ With Alpaca keys the bot always uses the real time. On the simulated broker you 
 
 Rules and the frameworks behind them are in the [security standard](../../docs/SECURITY_STANDARD.md).
 
-- **Sessions** end after 48 hours without use, and after 7 days in any case. "Log out everywhere" ends all of them. An open Bot page counts as use, a hidden tab does not.
+- **Sessions** end after 12 hours without use, and after 7 days in any case. "Log out everywhere" ends all of them. An open Bot page counts as use, a hidden tab does not.
 - **Changes** are accepted only from the app's own pages. A script that calls the API needs an `Origin` header with the app's address.
 - **Attempts** to sign in are limited to 10 a minute for each address. Hosted without that limit, sign-in is closed.
+- **Second step:** Cloudflare Access, once it is set up as below. The app also checks Cloudflare's signed token itself, on every page and API request.
 - **Each sign-in** sends the owner an email, if email is set up.
 - **The log** has one line for each sign-in, failed sign-in, refusal, sign-out, profile change, bot start, stop or sell-out, and manual order. It never has passwords, tokens, keys or email addresses. Read it with `npx wrangler tail` or in the Cloudflare dashboard.
 
@@ -110,6 +112,24 @@ The app has its own database, `agent-green-db`. It no longer uses Publiusly's.
 7. `npm run user:create` to make your login. Never run the local seed file against the hosted database.
 
 The bot stays off until someone presses Start on the Bot page.
+
+### Put Cloudflare Access in front
+
+The second sign-in step. Do it in this order, because the two settings close the app to anyone without a Cloudflare token.
+
+1. Deploy this version.
+2. In the Cloudflare dashboard, open the `trade-advisor` Worker, then **Security**, **Enable access**, and protect **all traffic**. In the policy, allow only your own email address, and require multi-factor authentication. Register your authenticator first, at `https://<team>.cloudflareaccess.com/AddMfaDevice`, or you lock yourself out.
+3. Wait a minute, then open the app in a private window. Cloudflare should ask you to sign in before the app's own page appears.
+4. Copy the **Application Audience (AUD) Tag** from the application's settings in Zero Trust.
+5. `npx wrangler secret put ACCESS_AUD`, then the same for `ACCESS_TEAM_DOMAIN` with `https://<team>.cloudflareaccess.com`. With only one of them set, the app stays closed.
+6. Reload the app, sign in, and check that the Bot page loads. Keep the terminal open until it does.
+7. Set `ACCESS_REQUIRED` to `"true"` in `wrangler.jsonc` through a pull request, and deploy. From then on a missing setting closes the app instead of switching the check off.
+
+**Locked out?**
+
+- **The app says** that Cloudflare Access "could not confirm who you are" or "is not set up correctly": correct the two settings. To switch the app's check off instead, set `ACCESS_REQUIRED` to `"false"`, deploy, and `npx wrangler secret delete` both settings.
+- **Cloudflare's own sign-in page refuses you:** correct the policy in the dashboard. If you turn Access off there, switch the app's check off too, or it refuses everyone.
+- **Stop the bot without the page:** `npx wrangler d1 execute agent-green-db --remote --command "UPDATE trade_bot_config SET enabled = 0"`, then cancel open orders on Alpaca's own site. The bot's schedule keeps running while you are locked out, so do this first if it matters.
 
 ### Update it
 

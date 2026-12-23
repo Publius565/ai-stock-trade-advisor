@@ -486,8 +486,6 @@ export async function getScorecard(db: D1Database, config: BotConfig, equity: nu
     risk,
     capital: config.run_capital,
     value,
-    net_pnl: value - config.run_capital,
-    net_pct: (value / config.run_capital - 1) * 100,
     /** Everything below is as of this close, so the comparison is like for like. */
     last_day: last?.day ?? null,
     close_pct: closePct,
