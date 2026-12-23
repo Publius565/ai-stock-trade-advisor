@@ -219,7 +219,7 @@ export function Scorecard({ card, gains }: { card: NonNullable<BotStatus["scorec
           <p className="muted small">
             {card.ahead_of_spy == null ? "" : card.ahead_of_spy ? "Ahead of SPY. " : "Behind SPY. "}
             {outside ? "The result is outside its normal range, so something may be different from the past test. " : ""}
-            The normal range is where 9 in 10 periods this long ended in the test on prices from 2017 to 2026. That test made {card.past_test.per_year_pct}% a year, with a worst fall of {card.past_test.worst_drop_pct}%. A few months cannot show whether the strategy beats SPY.
+            The normal range is an estimate of where 9 in 10 periods this long would end, from a test on prices from 2017 to 2026. That test made {card.past_test.per_year_pct}% a year, with a worst fall of {card.past_test.worst_drop_pct}%. A few months cannot show whether the strategy beats SPY.
           </p>
         </>
       ) : (

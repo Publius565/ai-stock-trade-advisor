@@ -10,7 +10,7 @@ Needs Node 22 or newer. No Cloudflare account needed.
 
 ```bash
 npm install
-cp .dev.vars.example .dev.vars   # then add Alpaca PAPER keys if you have them
+cp -n .dev.vars.example .dev.vars   # keeps a file you already have. Then add Alpaca PAPER keys if you have them
 npm run db:setup:local
 npm run preview                  # http://127.0.0.1:8787
 npm test
@@ -48,6 +48,7 @@ With Alpaca keys the bot always uses the real time. On the simulated broker you 
 - `src/worker/lib/security.ts`: checks on every request, input checks, the security log
 - `src/worker/lib/stocklist.ts`, `market.ts`: the monthly list of most-traded stocks, and the past prices behind it
 - `migrations/`: database schema
+- `src/web/help/`: the text of the in-app Help, its index and its search. `tests/help.test.ts` fails when a page, service, schedule, table, key or server file is missing from it
 - `src/web/`: the UI. Its footer shows when it was built and from which commit; `scripts/version.ts` makes that
 
 ## Security

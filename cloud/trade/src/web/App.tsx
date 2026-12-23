@@ -3,6 +3,7 @@ import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { useAuth } from "./auth";
 import { LoginPage } from "./pages/LoginPage";
 import { DashboardPage } from "./pages/DashboardPage";
+import { HelpPage } from "./pages/HelpPage";
 import { ProfilePage } from "./pages/ProfilePage";
 import { WatchlistPage } from "./pages/WatchlistPage";
 import { ScannerPage } from "./pages/ScannerPage";
@@ -42,6 +43,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           <NavLink to="/trade">Trade</NavLink>
           <NavLink to="/positions">Positions</NavLink>
           <NavLink to="/profile">Profile</NavLink>
+          <NavLink to="/help">Help</NavLink>
         </nav>
         <div style={{ marginTop: "2rem" }}>
           <p className="muted" style={{ fontSize: "0.85rem" }}>
@@ -80,6 +82,7 @@ export function App() {
                 <Route path="/bot" element={<BotPage />} />
                 <Route path="/research" element={<ResearchPage />} />
                 <Route path="/profile" element={<ProfilePage />} />
+                <Route path="/help/*" element={<HelpPage />} />
                 {/* Left out of the menu: the bot uses neither of these. */}
                 <Route path="/watchlist" element={<WatchlistPage />} />
                 <Route path="/scanner" element={<ScannerPage />} />
