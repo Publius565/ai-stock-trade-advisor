@@ -128,7 +128,7 @@ export const TRADING: Section = {
           },
         },
         "A stop in the middle of Sell everything also holds. **Carry on selling** picks it up again.",
-        `**Check that nothing is left.** A stock that could not be sold after ${F.maxTries} tries is kept, and the run still ends with the bot turned off. The Bot page then says "not finished". Press Sell everything again to try once more.`,
+        `**Check that nothing is left.** A stock that could not be sold (no price, or ${F.maxTries} failed tries) is kept, and the run still ends with the bot turned off. The Bot page then says "not finished". Press Sell everything again to try once more.`,
         "If the page itself does not work, see [Stopping without the page](stop-without-page).",
       ],
     },

@@ -218,7 +218,8 @@ describe("search", () => {
     expect(found("e-mail")[0]).toBe("alerts");
     expect(found("2fa")).toEqual(found("MFA"));
     expect(found("2fa")).toContain("sign-in");
-    expect(found("phone")).toContain("pages");
+    for (const q of ["phone", "mobile"]) expect(found(q)).toContain("pages");
+    expect(found("daylight saving")).toContain("calendar");
   });
 
   it("finds words in any order, half typed, and in another form", () => {

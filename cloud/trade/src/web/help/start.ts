@@ -25,7 +25,7 @@ export const START: Section = {
     {
       id: "pages",
       title: "A tour of the pages",
-      terms: ["menu", "navigation", "Home", "Bot page", "Research page", "Trade page", "Positions page", "Profile page", "Watchlist", "Scanner", "version", "footer", "phone"],
+      terms: ["menu", "navigation", "Home", "Bot page", "Research page", "Trade page", "Positions page", "Profile page", "Watchlist", "Scanner", "version", "footer", "phone", "mobile"],
       body: [
         {
           table: {
@@ -52,7 +52,7 @@ export const START: Section = {
       title: "What happens each day, week and month",
       terms: ["schedule", "timeline", "when does it trade", "trading hours", "daily", "weekly", "monthly", "time zone", "holiday", "weekend", "not trading", "why the bot did not trade today"],
       body: [
-        "Times are Eastern Time. Where a summer time is given, it is an hour later because the schedule runs on UTC.",
+        "Times are Eastern Time. Where a summer time is given, it is an hour later during daylight saving, because the schedule runs on UTC.",
         {
           table: {
             head: ["When", "What happens"],
