@@ -47,7 +47,7 @@ With Alpaca keys the bot always uses the real time. On the simulated broker you 
 - `src/worker/lib/security.ts`: checks on every request, input checks, the security log
 - `src/worker/lib/stocklist.ts`, `market.ts`: the monthly list of most-traded stocks, and the past prices behind it
 - `migrations/`: database schema
-- `src/web/`: the UI
+- `src/web/`: the UI. Its footer shows when it was built and from which commit; `scripts/version.ts` makes that
 
 ## Security
 
