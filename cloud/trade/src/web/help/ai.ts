@@ -52,7 +52,7 @@ export const AI: Section = {
       title: "Weekly forecasts, on trial",
       terms: ["prediction", "chance", "favourites", "right 50% of the time", "track record"],
       body: [
-        "Each Friday evening Claude says how likely each stock on the list is to do better than the middle of the list over the next week. A week later the app checks.",
+        "Each Friday evening Claude says how likely each stock on the list is to do better than the middle of the list over the next week. A week later the app checks. It gives none for Anthropic, the company that makes Claude.",
         "**The bot does not use them.** They are there to find out whether they are worth anything.",
         {
           list: [

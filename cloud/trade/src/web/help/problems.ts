@@ -16,7 +16,7 @@ export const PROBLEMS: Section = {
             head: ["Message", "What it means", "What to do"],
             rows: [
               ["The stock list for a month is not ready", "Alpaca's past prices could not be read, so the bot has not changed anything", `Wait. It is tried again after ${F.listRetryMinutes} minutes. The Research page shows the reason`],
-              ["Waiting for a price", "A wanted stock has no recent price", "Nothing. At noon the bot goes on without it"],
+              ["No price for SPY", "The fund the run is compared with has no recent price, so the bot has not planned the month yet", "Wait. It tries again every 5 minutes"],
               ["A number of stocks not finished", "The month's change is over, but some orders did not go through. The reason is beside each stock", "Usually nothing. The next change looks at every stock again"],
               ["Could not follow up some orders", "Alpaca did not answer about an order", "Look at the order on Alpaca's paper dashboard if it stays"],
               ["The bot is stopped, but some open orders could not be cancelled", "The bot sends nothing new, but an old order may still fill", "Cancel it on Alpaca's paper dashboard"],
@@ -57,7 +57,7 @@ export const PROBLEMS: Section = {
             head: ["What you see", "What to do"],
             rows: [
               ["Too many attempts", "Wait a minute and try again."],
-              ["Wrong email or password", "Set a new password with `npm run user:create` in `cloud/trade`."],
+              ["Invalid email or password", "Set a new password with `npm run user:create` in `cloud/trade`."],
               ["Cloudflare's own page refuses you", "Correct the policy for the app in the Cloudflare dashboard, under Access."],
               ["Access could not confirm who you are", "Reload the page. If that does not help, check `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`."],
               ["Access is not set up correctly, so the app is closed", "One of those two settings is missing or wrong. Set it again."],

@@ -85,7 +85,7 @@ export const TRADING: Section = {
             "**Prices can be 15 minutes old.** That is what Alpaca's free plan gives.",
             `**An order that does not fill** within ${F.staleOrderMinutes} minutes is cancelled and tried again, up to ${F.maxTries} times for each stock.`,
             `**A wide gap** between buying and selling prices, more than ${F.maxSpreadPct}%, makes the bot wait up to ${F.patienceHours} hours for a better one. After that it sells anyway, but does not buy.`,
-            `**A missing price** at ${F.tradeFromHour} AM holds up the whole plan until noon. A price more than ${F.oldestPriceMinutes} minutes old counts as missing.`,
+            `**A missing price** at ${F.tradeFromHour} AM holds up the whole plan until noon. The page does not say so. A price more than ${F.oldestPriceMinutes} minutes old counts as missing.`,
             `**At most ${F.ordersPerCheck} orders go out in one check.** The rest follow 5 minutes later, so a first purchase takes a few checks.`,
           ],
         },

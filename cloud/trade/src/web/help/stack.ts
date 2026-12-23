@@ -119,7 +119,7 @@ export const STACK: Section = {
       terms: ["source code", "files", "repository", "React", "Hono", "TypeScript", "libraries", "packages", "architecture"],
       body: [
         "The app is in `cloud/trade`. The older desktop program in the same repository is frozen and not part of it.",
-        "**Pages** are in `src/web`: one file for each page in `pages/`, and Help's text in `help/`. They are built with `react`, `react-dom` and `react-router-dom`.",
+        "**Pages** are in `src/web`: one file for each page in `pages/`, and Help's text in `help/`. They are built with `react`, `react-dom` and `react-router-dom`. `scripts/version.ts` writes the version at the bottom of every page.",
         "**The server** is in `src/worker`. `index.ts` receives every request and both schedules. `app.ts` holds the API, built with `hono`. The rest is in `lib/`:",
         {
           table: {

@@ -11,8 +11,10 @@ const MAX_WORDS = 12;
 const WEIGHT = { title: 10, terms: 6, body: 1 };
 
 const isNumber = (w: string) => /^[0-9]+$/.test(w);
-/** "$10" and "200-day" become 10, 200 and day. */
-const split = (text: string) => text.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+/** "$10" and "200-day" become 10, 200 and day. A code name such as trade_orders stays one word. */
+const split = (text: string) => text.toLowerCase().match(/[a-z0-9]+(?:_[a-z0-9]+)*/g) ?? [];
+/** The words of a topic. A code name can also be found by its parts. */
+const wordsOf = (text: string) => split(text).flatMap((w) => (w.includes("_") ? [w, ...w.split("_")] : [w]));
 
 /** Cuts an ending, so that "picks" finds "picked". What is left still begins the word as typed. */
 function stem(word: string): string {
@@ -41,9 +43,9 @@ const sentences = (line: string) => line.split(/(?<=[.?!]) +(?=[A-Z])/);
 const prepare = (topics: Topic[]): Entry[] =>
   topics.map((topic) => ({
     topic,
-    title: split(topic.title),
-    terms: topic.terms.flatMap(split),
-    lines: linesOf(topic.body).flatMap(sentences).map((text) => ({ text, words: split(text) })),
+    title: wordsOf(topic.title),
+    terms: topic.terms.flatMap(wordsOf),
+    lines: linesOf(topic.body).flatMap(sentences).map((text) => ({ text, words: wordsOf(text) })),
   }));
 const ENTRIES = prepare(TOPICS);
 
@@ -81,8 +83,10 @@ export function search(query: string, entries: Entry[] = ENTRIES): { hits: Hit[]
 /** A text cut where the words that were searched for begin and end, to mark them. */
 export function markWords(text: string, query: string): Array<{ text: string; hit: boolean }> {
   const words = searchWords(query);
+  const hit = (part: string) => words.some((w) => fits(part.toLowerCase(), w));
   return plain(text)
-    .split(/([A-Za-z0-9]+)/)
+    .split(/([A-Za-z0-9_]+)/)
+    .flatMap((part) => (hit(part) ? [part] : part.split(/([A-Za-z0-9]+)/)))
     .filter(Boolean)
-    .map((part) => ({ text: part, hit: words.some((w) => fits(part.toLowerCase(), w)) }));
+    .map((part) => ({ text: part, hit: hit(part) }));
 }

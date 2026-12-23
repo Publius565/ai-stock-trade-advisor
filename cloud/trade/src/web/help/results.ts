@@ -54,8 +54,9 @@ export const RESULTS: Section = {
             "**Realized profit:** from stocks the bot has sold in this run. It is $0.00 until the first sale.",
           ],
         },
-        "Both use the average price paid. A stock split changes the number of shares but not the money, and the app allows for it. One case stays approximate: a split that comes after part of a holding was sold.",
-        "A dash means the figure is not known right now, usually because the broker's prices are missing.",
+        "The Bot page counts the whole run. On the Home page the realized profit follows the period you choose, so the two only match for the whole run.",
+        "Both use the average price paid. A stock split changes the number of shares but not the money, and the app allows for it. One case stays approximate: a split that comes after part of a holding was sold. Sales made by hand are not counted.",
+        "A dash means the figure is not known. For the unrealized gain, the broker's prices are missing. For the realized profit, what was paid for a stock that was sold is not known.",
       ],
     },
     {

@@ -10,8 +10,10 @@ export const RUNNING: Section = {
       terms: ["deploy", "release", "publish", "merge", "pull request", "database update", "migrate", "go live"],
       body: [
         "Merging a change on GitHub does not make it live. Someone has to deploy it, from `cloud/trade` on an up-to-date copy of the code:",
-        { code: "npm run db:migrate:remote\nnpm run deploy" },
+        { code: "npm run db:migrate:remote\nnpm run deploy -- --domain <address of the app>" },
         "Always in that order. New code on an old database can break sign-in, and with it the Stop button, while the bot keeps trading. The deploy checks this and refuses if a database update is missing. It also runs every test first.",
+        "The address is not in the code, because the repository is public. Use the one you open the app at, without `https://`.",
+        "Afterwards, reload the app and check that [the version](pages) at the bottom of the page is new.",
         "Avoid the first trading day of the month, when the bot is busiest.",
         "Help changes with the app: the tests fail when a page, service, schedule, table or key is missing from it.",
       ],

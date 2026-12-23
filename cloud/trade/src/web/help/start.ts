@@ -25,7 +25,7 @@ export const START: Section = {
     {
       id: "pages",
       title: "A tour of the pages",
-      terms: ["menu", "navigation", "Home", "Bot page", "Research page", "Trade page", "Positions page", "Profile page", "Watchlist", "Scanner"],
+      terms: ["menu", "navigation", "Home", "Bot page", "Research page", "Trade page", "Positions page", "Profile page", "Watchlist", "Scanner", "version", "footer"],
       body: [
         {
           table: {
@@ -42,6 +42,7 @@ export const START: Section = {
           },
         },
         "**Do not trade by hand during a run.** The account's value is the scorecard, so an order on the Trade page changes the bot's result.",
+        "**The version** is at the bottom of every page: when the app was built, in UTC, and the code of the commit on GitHub that it was built from. `+changes` after it means the build held edits that were not in that commit. After an update, reload a tab that was already open to see the new version.",
         "Two older pages still work but are left out of the menu, because the bot uses neither: `/watchlist` keeps lists of stocks you type in, and `/scanner` shows the biggest moves among the 12 most traded stocks.",
       ],
     },

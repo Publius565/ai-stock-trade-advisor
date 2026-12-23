@@ -70,6 +70,22 @@ describe("Help covers the whole app", () => {
   });
 });
 
+describe("the messages in Help", () => {
+  it("are ones the app really shows", () => {
+    const rows = ["messages", "locked-out"].flatMap((id) =>
+      topicById(id)!.body.flatMap((b) => (typeof b !== "string" && "table" in b ? b.table.rows.map((r) => r[0]!) : [])));
+    const code = [...readdirSync(new URL("../src/worker/lib", import.meta.url)).map(lib), file("src/worker/app.ts"), file("src/web/pages/BotPage.tsx")].join("\n").toLowerCase();
+    // The fixed part of each message: the rest is a name, a number or a month.
+    const fixed = [
+      "is not ready", "no price for", "not finished", "could not follow up some orders", "some open orders could not be cancelled", "a new run needs an empty account",
+      "simulated broker", "monthly limit is reached", "the api key was not accepted", "too many attempts", "invalid email or password", "could not confirm who you are", "is not set up correctly",
+    ];
+    expect(fixed.filter((f) => !code.includes(f))).toEqual([]);
+    const unknown = rows.filter((r) => !fixed.some((f) => r.toLowerCase().includes(f)));
+    expect(unknown).toEqual(["Cloudflare's own page refuses you"]); // not one of ours
+  });
+});
+
 describe("the numbers in Help", () => {
   /** A setting that is a plain sum, such as `8 * 60`, read from the code. */
   const setting = (name: string, from: string) => {
@@ -184,7 +200,8 @@ describe("search", () => {
     expect(found("kill switch").slice(0, 2)).toEqual(expect.arrayContaining(["start-stop", "stop-without-page"]));
     expect(found("alpaca")[0]).toBe("services");
     expect(found("where is my API key")[0]).toBe("keys");
-    expect(found("trade_orders")[0]).toBe("database");
+    expect(found("trade_orders")).toEqual(["database"]);
+    expect(found("what version is this")[0]).toBe("pages");
     expect(found("real money")[0]).toBe("paper-only");
   });
 
@@ -199,6 +216,17 @@ describe("search", () => {
     expect(found("$10")[0]).toBe("claude-cost");
     expect(search("10").hits.some((h) => h.topic.id === "claude-cost")).toBe(true);
     expect(markWords("the 100 most traded, $10", "10").filter((p) => p.hit).map((p) => p.text)).toEqual(["10"]);
+  });
+
+  it("finds a code name whole, half typed or by one of its parts", () => {
+    const marked = (query: string) => markWords("Copy of `trade_orders` here", query).filter((p) => p.hit).map((p) => p.text);
+    expect(found("ANTHROPIC_API")).toContain("keys");
+    expect(found("anthropic")).toContain("keys");
+    expect(found("credentials")).toContain("database"); // only there as user_credentials
+    expect(marked("trade_orders")).toEqual(["trade_orders"]);
+    expect(marked("orders")).toEqual(["orders"]);
+    expect(marked("trade_orders").length + marked("copy").length).toBe(2);
+    expect(markWords("Copy of `trade_orders` here", "orders").map((p) => p.text).join("")).toBe("Copy of trade_orders here");
   });
 
   it("shows the sentence that matched", () => {
