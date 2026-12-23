@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type BotReviews, type BotStatus, type Risk } from "../api";
+import { day, pct, tone, usd } from "../format";
 
 // The bot only checks every 5 minutes.
 const REFRESH_MS = 120_000;
@@ -11,15 +12,10 @@ const MIX: Record<Risk, { name: string; text: string }> = {
   aggressive: { name: "Aggressive", text: "all in the 20 strongest stocks" },
 };
 
-const usd = (v: number) =>
-  `${v < 0 ? "−" : ""}$${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const pct = (v: number | null) => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(2)}%`);
-const tone = (v: number | null) => (v == null || v === 0 ? undefined : v > 0 ? "gain" : "loss");
 const when = (s: number | null) =>
   s == null
     ? "never"
     : new Date(s * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-const day = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 export function BotPage() {
   const [status, setStatus] = useState<BotStatus | null>(null);
@@ -201,9 +197,9 @@ export function Scorecard({ card, gains }: { card: NonNullable<BotStatus["scorec
         <Stat label="Largest fall" value={`${card.max_drawdown_pct.toFixed(1)}%`} />
       </div>
       <p className="muted small">
-        The unrealized gain is on stocks the bot still holds, against what it paid for them. It is not a profit until they are sold. The realized profit is from stocks sold in this run.
+        The unrealized gain is on stocks the bot still holds, against what it paid for them. It is not a profit until they are sold. The realized profit is from stocks the bot has sold in this run.
         {gains && unrealized == null && " The unrealized gain is not known right now, because the broker's prices are missing."}
-        {gains && realized == null && " The realized profit is not known, because more shares of a stock were sold than bought, as after a stock split."}
+        {gains && realized == null && " The realized profit is not known, because what was paid for a stock it sold is not known."}
       </p>
       {card.last_day ? (
         <>

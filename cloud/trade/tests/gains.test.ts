@@ -1,48 +1,17 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BotStatus } from "../src/web/api";
+import type { BotStatus, Results } from "../src/web/api";
 import { Scorecard } from "../src/web/pages/BotPage";
+import { RunResults } from "../src/web/pages/DashboardPage";
 import { createApp } from "../src/worker/app";
 import { getConfig, runTick, sellOut, startBot } from "../src/worker/lib/bot";
 import { createBroker } from "../src/worker/lib/broker";
-import { getGains, realizedProfit, unrealizedGain, type Fill } from "../src/worker/lib/gains";
+import { getGains, unrealizedGain } from "../src/worker/lib/gains";
 import { MockBroker } from "../src/worker/lib/mock";
 import { ensureStockList } from "../src/worker/lib/stocklist";
 import type { Env } from "../src/worker/types";
 import { testDb } from "./d1";
-
-const buy = (symbol: string, quantity: number, price: number): Fill => ({ symbol, side: "buy", quantity, price });
-const sell = (symbol: string, quantity: number, price: number): Fill => ({ symbol, side: "sell", quantity, price });
-
-describe("realized profit", () => {
-  it("is zero until something is sold", () => {
-    expect(realizedProfit([])).toEqual({ realized: 0, holding: false });
-    expect(realizedProfit([buy("A", 10, 100), buy("B", 5, 20)])).toEqual({ realized: 0, holding: true });
-  });
-
-  it("counts only the shares sold, against the average price paid", () => {
-    const fills = [buy("A", 10, 100), buy("A", 10, 110), buy("B", 5, 20), sell("A", 5, 115)];
-    expect(realizedProfit(fills)).toEqual({ realized: 50, holding: true }); // 5 × (115 − 105)
-    expect(realizedProfit([...fills, sell("A", 15, 95)]).realized).toBeCloseTo(-100, 10); // 50 − 15 × 10
-  });
-
-  it("starts a new cost when a stock is bought again after all of it was sold", () => {
-    const r = realizedProfit([buy("A", 10, 100), sell("A", 10, 90), buy("A", 10, 50), sell("A", 10, 60)]);
-    expect(r).toEqual({ realized: 0, holding: false }); // −100, then +100
-  });
-
-  it("is not affected by rounding in the share counts", () => {
-    const r = realizedProfit([buy("A", 1.234567, 100), sell("A", 1.234568, 100)]);
-    expect(r.holding).toBe(false);
-    expect(r.realized).toBeCloseTo(0, 3);
-  });
-
-  it("is unknown once a sale's cost is not known, whatever comes after", () => {
-    expect(realizedProfit([sell("A", 1, 10)]).realized).toBeNull();
-    expect(realizedProfit([buy("A", 1, 100), sell("A", 10, 11), buy("B", 1, 5), sell("B", 1, 6)]).realized).toBeNull();
-  });
-});
 
 describe("unrealized gain", () => {
   const held = (quantity: number, avg_entry_price: number, current_price: number | null) => ({ symbol: "A", quantity, avg_entry_price, current_price });
@@ -119,9 +88,29 @@ describe("during a run", () => {
     vi.setSystemTime(at);
     ({ equity, positions } = await account(at));
     expect(positions).toEqual([]);
-    const { gains } = await status(); // the run has ended, so the broker is not asked
+    const { gains } = await status();
     expect(gains).toMatchObject({ unrealized: 0, unrealized_pct: 0 });
     expect(gains!.realized).toBeCloseTo(equity - 100_000, 1);
+  });
+
+  it("shows a stock that could not be sold after the run has ended", async () => {
+    const place = MockBroker.prototype.placeOrder;
+    const stuck = (await account(utc("2026-12-01", "22:00"))).positions[0]!.symbol;
+    vi.spyOn(MockBroker.prototype, "placeOrder").mockImplementation(async function (this: MockBroker, o) {
+      if (o.symbol === stuck) return { broker: "mock", broker_order_id: "", status: "rejected", filled_quantity: 0, filled_price: null, message: "halted" };
+      return place.call(this, o);
+    });
+    vi.setSystemTime(utc("2026-12-02", "14:30"));
+    await sellOut(env, USER, utc("2026-12-02", "14:30"));
+    await trade("2026-12-02");
+    vi.setSystemTime(utc("2026-12-03", "16:00"));
+    const { positions } = await account(utc("2026-12-03", "16:00"));
+    expect(positions.map((p) => p.symbol)).toEqual([stuck]);
+    const { gains, scorecard } = await status();
+    expect(gains!.unrealized).toBeCloseTo(unrealizedGain(positions)!.usd, 1);
+    expect(gains!.unrealized).not.toBe(0);
+    const final = await env.DB.prepare("SELECT value FROM strategy_days ORDER BY day DESC LIMIT 1").first<{ value: number }>();
+    expect(scorecard!.value).toBe(final?.value ?? 100_000); // the final value, not today's
   });
 
   it("still serves the page, without an unrealized gain, when the broker does not answer", async () => {
@@ -129,15 +118,19 @@ describe("during a run", () => {
     expect(await status()).toMatchObject({ config: { enabled: 1 }, gains: { unrealized: null, unrealized_pct: null, realized: 0 } });
   });
 
-  it("leaves out sales from before the run and from another broker", async () => {
-    const insert = (broker: string, at: number) => env.DB.prepare(
-      `INSERT INTO trade_orders (id, user_id, symbol, side, order_type, quantity, status, broker, filled_quantity, filled_price, created_at)
-       VALUES (?, ?, 'OLD', 'sell', 'limit', 1, 'filled', ?, 1, 500, ?)`,
-    ).bind(`o-${broker}-${at}`, USER, broker, at).run();
+  it("counts only this run and this broker, and gives no total when a sale's cost is unknown", async () => {
+    const insert = (broker: string, at: number, cost: number | null = 400) => env.DB.prepare(
+      `INSERT INTO trade_orders (id, user_id, symbol, side, order_type, quantity, status, broker, source, filled_quantity, filled_price, held_before, cost_before, created_at)
+       VALUES (?, ?, 'OLD', 'sell', 'limit', 1, 'filled', ?, 'bot', 1, 500, 1, ?, ?)`,
+    ).bind(`o-${broker}-${at}`, USER, broker, cost, at).run();
     const config = await getConfig(env.DB, USER);
     await insert("mock", config.run_started_at! - 1);
     await insert("alpaca", config.run_started_at! + 1);
     expect(await getGains(env.DB, config, [])).toMatchObject({ realized: 0 });
+    await insert("mock", config.run_started_at! + 1);
+    expect(await getGains(env.DB, config, [])).toMatchObject({ realized: 100 });
+    await insert("mock", config.run_started_at! + 2, null);
+    expect(await getGains(env.DB, config, [])).toMatchObject({ realized: null });
   });
 });
 
@@ -160,5 +153,34 @@ describe("the scorecard on the Bot page", () => {
   it("shows losses as losses, and a dash for what is not known", () => {
     expect(stats({ unrealized: -12.5, unrealized_pct: -0.1, realized: -3 })).toMatchObject({ "Unrealized gain": ["−$12.50 (−0.10%)", "loss"], "Realized profit": ["−$3.00", "loss"] });
     expect(stats({ unrealized: null, unrealized_pct: null, realized: null })).toMatchObject({ "Unrealized gain": ["—", undefined], "Realized profit": ["—", undefined] });
+  });
+});
+
+describe("the Home page", () => {
+  const data: Results = {
+    run: { started_day: "2026-12-21", capital: 100_000, simulated: false },
+    days: [{ day: "2026-12-21", value: 100_300, spy_pct: 0.1, list_pct: 0.1 }],
+    trades: [{ day: "2026-12-21", symbol: "AAA", quantity: 1, paid: 10, sold: 12, profit: 2 }],
+    sales_left_out: 0,
+    holdings: [{ symbol: "BBB", quantity: 10, paid: 10, price: 13 }],
+    forecasts: [],
+  };
+  const page = (over: Partial<Results> = {}) => renderToStaticMarkup(createElement(RunResults, { data: { ...data, ...over } }));
+
+  it("calls only the result of sales a profit", () => {
+    const html = page();
+    expect(html).not.toMatch(/>Profit</);
+    expect(html).toMatch(/<span class="muted">Change in value<\/span><strong class="gain">\+\$300\.00/);
+    expect(html).toContain("<th>Change in value</th>");
+    expect(html).toContain("Realized profit in this period: +$2.00. A few");
+    expect(html).toContain("Unrealized gain: +$30.00 against what was paid");
+  });
+
+  it("says what its totals leave out", () => {
+    expect(page()).not.toContain("left out");
+    const html = page({ sales_left_out: 2, holdings: [...data.holdings!, { symbol: "CCC", quantity: 1, paid: 5, price: null }] });
+    expect(html).toContain("2 sales in this run left out");
+    expect(html).toContain("Realized profit in this period: +$2.00, without the sales left out below.");
+    expect(html).toContain("1 without a price left out");
   });
 });

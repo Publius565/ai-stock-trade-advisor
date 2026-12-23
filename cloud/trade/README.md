@@ -36,6 +36,7 @@ With Alpaca keys the bot always uses the real time. On the simulated broker you 
 - `src/worker/lib/bot.ts`: the scheduled loop, orders toward the plan, start, stop and sell everything
 - `src/worker/lib/strategy.ts`: the trading rule, and what it made on past prices
 - `src/worker/lib/scorecard.ts`: the daily record against SPY and the whole list
+- `src/worker/lib/results.ts`, `src/web/results.ts`: what the Home page charts, and the sums for each time period
 - `src/worker/lib/session.ts`: overnight, pre-market, regular, after-hours
 - `src/worker/lib/alpaca.ts`, `mock.ts`: real paper broker, simulated broker
 - `src/worker/lib/gains.ts`: the unrealized gain on stocks still held, and the realized profit on stocks sold

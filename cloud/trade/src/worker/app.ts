@@ -25,6 +25,7 @@ import {
   syncOrders,
   syncPositions,
 } from "./lib/orders";
+import { getResults } from "./lib/results";
 import { getReviews } from "./lib/review";
 import { getForecasts } from "./lib/forecast";
 import { getGains } from "./lib/gains";
@@ -476,10 +477,11 @@ export function createApp() {
     // The live figures are a bonus: without them the page shows the last close, and no unrealized gain.
     let equity: number | null = null;
     let positions: BrokerPosition[] | null = null;
-    if (config.run_capital != null && config.run_broker === broker && !(await hasEnded(c.env.DB, config))) {
-      const live = await createBroker(c.env, user.id).catch(() => null);
+    if (config.run_capital != null && config.run_broker === broker) {
+      // An ended run keeps its final value, but can still hold a stock that could not be sold.
+      const [live, ended] = await Promise.all([createBroker(c.env, user.id).catch(() => null), hasEnded(c.env.DB, config)]);
       [equity, positions] = await Promise.all([
-        live?.getAccount().then((a) => a.equity ?? null, () => null) ?? null,
+        ended ? null : (live?.getAccount().then((a) => a.equity ?? null, () => null) ?? null),
         live?.getPositions().catch(() => null) ?? null,
       ]);
     }
@@ -491,6 +493,8 @@ export function createApp() {
     ]);
     return c.json({ config, broker, setup_problem: setupProblem, profile, scorecard, gains, decisions });
   });
+
+  app.get("/api/bot/results", async (c) => c.json(await getResults(c.env, c.get("user").id, new Date())));
 
   app.get("/api/bot/reviews", async (c) => c.json(await getReviews(c.env, c.get("user").id)));
 

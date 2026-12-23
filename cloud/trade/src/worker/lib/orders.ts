@@ -16,6 +16,8 @@ export type SubmitInput = {
   session: Session;
   source: "manual" | "bot";
   quote?: Quote;
+  /** For a sale: what the broker held just before it. Only for the results page. */
+  holding?: Pick<BrokerPosition, "quantity" | "avg_entry_price">;
   now: number; // unix seconds
 };
 
@@ -33,6 +35,8 @@ export function roundPrice(price: number): number {
   const f = price >= 1 ? 100 : 10_000;
   return Math.round(price * f) / f;
 }
+
+const positive = (v: number | null | undefined) => (v != null && Number.isFinite(v) && v > 0 ? v : null);
 
 /** Extended sessions only take limit orders; returns the problem, or null if fine. */
 export function orderProblem(
@@ -60,8 +64,8 @@ export async function submitOrder(
     .prepare(
       `INSERT INTO trade_orders (
          id, user_id, symbol, side, order_type, quantity, limit_price, status, broker,
-         source, session, bid, ask, client_order_id, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)`,
+         source, session, bid, ask, held_before, cost_before, client_order_id, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       id,
@@ -76,6 +80,9 @@ export async function submitOrder(
       o.session,
       o.quote?.bid ?? null,
       o.quote?.ask ?? null,
+      // A missing or senseless number is stored as unknown. It never holds up the order.
+      positive(o.holding?.quantity),
+      positive(o.holding?.avg_entry_price),
       id,
       o.now,
       o.now,

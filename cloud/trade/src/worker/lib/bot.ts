@@ -368,6 +368,7 @@ async function carryOut(
         session: "regular",
         source: "bot",
         quote,
+        holding: side === "sell" ? positions.find((p) => p.symbol === l.symbol) : undefined,
         now: nowSec,
       });
       sent += 1;
