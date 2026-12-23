@@ -673,7 +673,7 @@ button.more {
 
 .help pre code {
   padding: 0;
-  overflow-wrap: normal;
+  white-space: pre-wrap; /* a long command is readable whole, and still copies as one line */
 }
 
 .help-next {

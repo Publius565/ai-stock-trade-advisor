@@ -8,7 +8,7 @@ export const SAFETY: Section = {
     {
       id: "sign-in",
       title: "The two sign-in steps",
-      terms: ["login", "password", "two-factor", "authenticator", "Cloudflare Access", "sign-in email", "change password"],
+      terms: ["login", "password", "two-factor", "2FA", "MFA", "authenticator", "Cloudflare Access", "sign-in email", "change password"],
       body: [
         {
           steps: [

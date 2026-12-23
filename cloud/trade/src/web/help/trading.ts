@@ -42,8 +42,8 @@ export const TRADING: Section = {
           ],
         },
         "Once a month the bot works out what it should hold, compares that with what it does hold, and trades the difference. It sells a stock that has dropped off the list, or that no longer fits a part your profile uses.",
-        `A holding within ${F.nearTargetPct}% of its target is left alone, to save trading costs. About ${F.cashBufferPct}% is kept in cash, so that small price moves never lead to borrowing.`,
-        "The reason for every stock is under Decisions on the Bot page, bought or not.",
+        `A holding within ${F.nearTargetPct}% or $${F.nearTargetUsd} of its target is left alone, to save trading costs. About ${F.cashBufferPct}% is kept in cash, so that small price moves never lead to borrowing.`,
+        `The reasons are under Decisions on the Bot page, for stocks it left alone too. Only the newest ${F.decisionsShown} are shown, and one plan can have more. Tick "Trades only" to see just what it bought and sold.`,
         "The rule stays the same during a run. Changing it means testing it again on past prices and starting a new run.",
       ],
     },
@@ -76,7 +76,7 @@ export const TRADING: Section = {
     {
       id: "orders",
       title: "How orders are placed",
-      terms: ["limit order", "fill", "price", "spread", "retry", "delayed prices", "15 minutes old", "sell first"],
+      terms: ["limit order", "fill", "price", "spread", "retry", "delayed prices", "15 minutes old", "sell first", "why it did not buy"],
       body: [
         `The bot trades only in regular hours, from ${F.tradeFromHour} AM until ${F.stopBeforeCloseMinutes} minutes before the close. It sells first, and buys only when every sale is finished or given up on.`,
         {
@@ -97,7 +97,7 @@ export const TRADING: Section = {
       title: "Limits on every purchase",
       terms: ["safety limit", "maximum", "cap", "250 purchases", "no borrowing", "margin", "short selling", "position size"],
       body: [
-        "These are checked again just before every purchase, apart from the rule, so that a mistake in the rule cannot place one huge order or an endless stream of them.",
+        "These are checked again just before every purchase, apart from the rule, so that a mistake in the rule cannot place one huge order or an endless stream of them. They are for the bot's orders. Orders you place by hand on the Trade page do not have them.",
         {
           list: [
             `**Most in one stock:** the share set on the Profile page, with ${F.positionRoomPct}% room for price moves.`,
@@ -111,7 +111,7 @@ export const TRADING: Section = {
     {
       id: "start-stop",
       title: "Start, Stop and Sell everything",
-      terms: ["kill switch", "pause", "resume", "new run", "end the run", "turn off", "liquidate", "keep the stocks", "emergency"],
+      terms: ["kill switch", "pause", "resume", "new run", "end the run", "turn off", "stop the bot", "liquidate", "keep the stocks", "emergency"],
       body: [
         "All on the Bot page.",
         {
@@ -120,15 +120,16 @@ export const TRADING: Section = {
             rows: [
               ["Start", "Begins a run with your Profile settings. The account must be empty, because its value is the score. The first purchases come soon after, in trading hours."],
               ["Stop trading now", "Blocks new orders at once and cancels the bot's open ones. The stocks stay."],
-              ["Resume run", "Carries on with the same run, settings and score."],
+              ["Resume run", "Carries on with the same run, settings and score. A run that has ended by selling everything cannot be resumed: start a new one."],
               ["Start a new run", "Starts the score again. It needs a stopped bot and an empty account."],
-              ["Sell everything", "Asks once more, then sells all stocks in trading hours, ends the run and turns the bot off."],
-              ["Keep the stocks and continue the run", "Changes your mind while it is selling. This month's portfolio is planned and bought again."],
+              ["Sell everything", "Asks once more, then sells all stocks in trading hours, ends the run and turns the bot off. It appears once there has been a run."],
+              ["Keep the stocks and continue the run", "Changes your mind before everything is sold. The bot is turned on again, and this month's portfolio is planned and bought again."],
             ],
           },
         },
         "A stop in the middle of Sell everything also holds. **Carry on selling** picks it up again.",
-        "If the page itself does not work, see [Stopping the bot without the page](stop-without-page).",
+        `**Check that nothing is left.** A stock that could not be sold after ${F.maxTries} tries is kept, and the run still ends with the bot turned off. The Bot page then says "not finished". Press Sell everything again to try once more.`,
+        "If the page itself does not work, see [Stopping without the page](stop-without-page).",
       ],
     },
   ],

@@ -10,7 +10,7 @@ Needs Node 22 or newer. No Cloudflare account needed.
 
 ```bash
 npm install
-cp .dev.vars.example .dev.vars   # then add Alpaca PAPER keys if you have them
+cp -n .dev.vars.example .dev.vars   # keeps a file you already have. Then add Alpaca PAPER keys if you have them
 npm run db:setup:local
 npm run preview                  # http://127.0.0.1:8787
 npm test

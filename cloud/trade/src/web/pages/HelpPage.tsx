@@ -8,7 +8,7 @@ const INDEX = buildIndex();
 
 /** /help is the contents, /help?q= the search results, /help/index the index, /help/<id> one topic. */
 export function HelpPage() {
-  const id = useParams()["*"] ?? "";
+  const id = (useParams()["*"] ?? "").replace(/\/+$/, "");
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const query = id ? "" : (params.get("q") ?? "");
@@ -30,8 +30,8 @@ export function HelpPage() {
 
   const onSearch = (value: string) => {
     setText(value);
-    // Typing changes one entry in the browser's history, not one for each letter.
-    navigate(value.trim() ? `/help?q=${encodeURIComponent(value)}` : "/help", { replace: !id });
+    // Typing changes one entry in the browser's history, not one for each letter. Back then leads to where the search began.
+    navigate(value.trim() ? `/help?q=${encodeURIComponent(value)}` : "/help", { replace: !!query });
   };
 
   const topic = topicById(id);

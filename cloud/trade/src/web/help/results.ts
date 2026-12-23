@@ -8,7 +8,7 @@ export const RESULTS: Section = {
     {
       id: "scorecard",
       title: "The scorecard",
-      terms: ["SPY", "benchmark", "value now", "largest fall", "drawdown", "performance", "ahead of SPY", "dividends"],
+      terms: ["SPY", "benchmark", "value now", "largest fall", "drawdown", "performance", "ahead of SPY", "beating the market", "dividends"],
       body: [
         "On the Bot page. It compares this run with two simple choices, since the day the run started.",
         {
@@ -77,7 +77,7 @@ export const RESULTS: Section = {
             ],
           },
         },
-        "**The normal range** on the scorecard is where 9 in 10 periods of the same length ended in that test. A result outside it can still be chance, but it is a reason to look for something that is not working as it should.",
+        "**The normal range** on the scorecard is an estimate of where 9 in 10 periods of this length would end, worked out from how much the test went up and down each day. A result outside it can still be chance, but it is a reason to look for something that is not working as it should.",
         "**None of this is proof.** The lead over SPY is small enough to be luck, and published rules tend to do worse afterwards than before. A few months cannot settle it.",
       ],
     },

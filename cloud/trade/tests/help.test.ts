@@ -37,7 +37,7 @@ describe("Help covers the whole app", () => {
   };
 
   it("has every page in the menu, under pages", () => {
-    expect(missing(all(file("src/web/App.tsx"), /<NavLink to="[^"]+"(?: end)?>\s*([^<]+?)\s*<\/NavLink>/g), read("pages"))).toEqual([]);
+    expect(missing(all(file("src/web/App.tsx"), /<NavLink\b[^>]*>\s*([^<]+?)\s*<\/NavLink>/g), read("pages"))).toEqual([]);
   });
 
   it("has every schedule, under schedules", () => {
@@ -48,11 +48,11 @@ describe("Help covers the whole app", () => {
 
   it("has every key, setting and connection, under keys or services", () => {
     const env = /interface Env \{([\s\S]*?)\n\}/.exec(file("src/worker/types.ts"))![1]!;
-    expect(missing(all(env, /^\s*([A-Z_]+)\??:/gm), `${read("keys")}\n${read("services")}`)).toEqual([]);
+    expect(missing(all(env, /^\s*([A-Z][A-Z0-9_]*)\??:/gm), `${read("keys")}\n${read("services")}`)).toEqual([]);
   });
 
   it("has every outside address, under services", () => {
-    const code = readdirSync(new URL("../src/worker/lib", import.meta.url)).map(lib).join("\n") + file("src/web/index.html");
+    const code = readdirSync(new URL("../src/worker/lib", import.meta.url)).map(lib).join("\n") + ["src/web/index.html", "src/worker/app.ts", "src/worker/index.ts"].map(file).join("\n");
     const hosts = [...all(code, /["'`]https:\/\/([a-z0-9.-]+\.[a-z]+)/g), ...all(code, /HOST = "([a-z0-9.-]+)"/g)];
     expect(missing(hosts, read("services"))).toEqual([]);
   });
@@ -74,11 +74,11 @@ describe("the messages in Help", () => {
   it("are ones the app really shows", () => {
     const rows = ["messages", "locked-out"].flatMap((id) =>
       topicById(id)!.body.flatMap((b) => (typeof b !== "string" && "table" in b ? b.table.rows.map((r) => r[0]!) : [])));
-    const code = [...readdirSync(new URL("../src/worker/lib", import.meta.url)).map(lib), file("src/worker/app.ts"), file("src/web/pages/BotPage.tsx")].join("\n").toLowerCase();
+    const code = [...readdirSync(new URL("../src/worker/lib", import.meta.url)).map(lib), file("src/worker/app.ts"), file("src/web/pages/BotPage.tsx"), file("src/web/api.ts")].join("\n").toLowerCase();
     // The fixed part of each message: the rest is a name, a number or a month.
     const fixed = [
       "is not ready", "no price for", "not finished", "could not follow up some orders", "some open orders could not be cancelled", "a new run needs an empty account",
-      "simulated broker", "monthly limit is reached", "the api key was not accepted", "too many attempts", "invalid email or password", "could not confirm who you are", "is not set up correctly",
+      "this run has ended", "not done: your cloudflare sign-in has ended", "simulated broker", "monthly limit is reached", "the api key was not accepted", "too many attempts", "invalid email or password", "could not confirm who you are", "is not set up correctly",
     ];
     expect(fixed.filter((f) => !code.includes(f))).toEqual([]);
     const unknown = rows.filter((r) => !fixed.some((f) => r.toLowerCase().includes(f)));
@@ -104,6 +104,7 @@ describe("the numbers in Help", () => {
       patienceHours: RULES.patienceSeconds / 3600,
       priceRoomPct: setting("PRICE_ROOM", "bot.ts") * 100,
       nearTargetPct: RULES.minTradeShare * 100,
+      nearTargetUsd: RULES.minTradeUsd,
       cashBufferPct: RULES.cashBuffer * 100,
       staleOrderMinutes: setting("STALE_ORDER_SECONDS", "bot.ts") / 60,
       maxTries: setting("MAX_TRIES", "bot.ts"),
@@ -123,6 +124,8 @@ describe("the numbers in Help", () => {
       sessionDays: Number(/"SESSION_TTL_SECONDS": "(\d+)"/.exec(wrangler)![1]) / 86400,
       signInsPerMinute: Number(/"limit": (\d+), "period": 60/.exec(wrangler)![1]),
       newsKeptDays: setting("KEEP_SECONDS", "news.ts") / 86400,
+      newsMaxStocks: setting("MAX_COMPANIES", "news.ts"),
+      decisionsShown: Number(/FROM trade_decisions[\s\S]{0,160}?LIMIT (\d+)/.exec(lib("bot.ts"))![1]),
       listRetryMinutes: setting("RETRY_SECONDS", "stocklist.ts") / 60,
     });
   });
@@ -174,6 +177,9 @@ describe("the text of Help", () => {
     expect(text).not.toMatch(/\b[0-9a-f]{32}\b|[0-9a-f]{8}-[0-9a-f]{4}-/i); // account and database IDs
     expect(text).not.toMatch(/\bsk-|\bPK[A-Z0-9]{16}/); // keys
     expect(all(text, /(https?:\/\/[^\s"`]+)/g)).toEqual(["http://127.0.0.1:8787"]);
+    // Also without https in front: only the services the code already names.
+    const hosts = all(text, /\b((?:[a-z0-9-]+\.)+(?:com|net|org|dev|app|io|co|markets))\b/gi);
+    expect(hosts.sort()).toEqual(["data.alpaca.markets", "fonts.googleapis.com", "fonts.gstatic.com", "paper-api.alpaca.markets", "www.alphavantage.co"]);
   });
 });
 
@@ -203,6 +209,16 @@ describe("search", () => {
     expect(found("trade_orders")).toEqual(["database"]);
     expect(found("what version is this")[0]).toBe("pages");
     expect(found("real money")[0]).toBe("paper-only");
+    expect(found("how much does it cost")[0]).toBe("claude-cost");
+    expect(found("How often does it check?")[0]).toBe("schedules");
+    for (const q of ["stop", "how do I stop the bot"]) expect(found(q)[0], q).toBe("start-stop");
+    expect(found("why didn't it buy anything")).toContain("orders");
+    for (const q of ["why did the bot not trade today", "it isn’t trading", "holiday", "weekend"]) expect(found(q)[0], q).toBe("calendar");
+    expect(found("am I beating the market")[0]).toBe("scorecard");
+    expect(found("e-mail")[0]).toBe("alerts");
+    expect(found("2fa")).toEqual(found("MFA"));
+    expect(found("2fa")).toContain("sign-in");
+    expect(found("phone")).toContain("pages");
   });
 
   it("finds words in any order, half typed, and in another form", () => {

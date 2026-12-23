@@ -10,6 +10,7 @@ export const FACTS = {
   patienceHours: 2,
   priceRoomPct: 1,
   nearTargetPct: 5,
+  nearTargetUsd: 20,
   cashBufferPct: 1,
   staleOrderMinutes: 8,
   maxTries: 5,
@@ -29,5 +30,7 @@ export const FACTS = {
   sessionDays: 7,
   signInsPerMinute: 10,
   newsKeptDays: 400,
+  newsMaxStocks: 4,
+  decisionsShown: 100,
   listRetryMinutes: 30,
 } as const;

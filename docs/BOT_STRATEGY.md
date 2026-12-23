@@ -39,7 +39,7 @@ Do not trade by hand in the same account during a run: the account's value is th
 
 ## How it is scored
 
-After each close: the run's value, SPY, and all 100 stocks held equally, since the start. Prices only, because Alpaca's paper accounts do not pay dividends. The page also shows the range that 9 in 10 periods of the same length ended in during the test.
+After each close: the run's value, SPY, and all 100 stocks held equally, since the start. Prices only, because Alpaca's paper accounts do not pay dividends. The page also shows an estimate of the range that 9 in 10 periods of the same length would end in, from the average and spread of the test's daily results.
 
 ## Test on past prices
 

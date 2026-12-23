@@ -5,14 +5,16 @@ import type { Topic } from "./types";
 
 const FILLER = new Set(
   ("a an and are about be can could did do does for from get had has have how i if in into is it its me my of on or our " +
-    "should so that the their them then there these they this to was we were what when where which who why will with would you your").split(" "),
+    "should so that the their them then there these they this to was we were what when where which who why will with would you your " +
+    "am any anything didnt doesnt dont im isnt much not often wont").split(" "),
 );
 const MAX_WORDS = 12;
 const WEIGHT = { title: 10, terms: 6, body: 1 };
 
 const isNumber = (w: string) => /^[0-9]+$/.test(w);
 /** "$10" and "200-day" become 10, 200 and day. A code name such as trade_orders stays one word. */
-const split = (text: string) => text.toLowerCase().match(/[a-z0-9]+(?:_[a-z0-9]+)*/g) ?? [];
+const split = (text: string) =>
+  text.toLowerCase().replace(/(?<=[a-z])['’](?=[a-z])/g, "").replace(/\be-mail/g, "email").match(/[a-z0-9]+(?:_[a-z0-9]+)*/g) ?? [];
 /** The words of a topic. A code name can also be found by its parts. */
 const wordsOf = (text: string) => split(text).flatMap((w) => (w.includes("_") ? [w, ...w.split("_")] : [w]));
 
@@ -58,7 +60,7 @@ export type Hit = { topic: Topic; line: string };
 export function search(query: string, entries: Entry[] = ENTRIES): { hits: Hit[]; all: boolean } {
   const words = searchWords(query);
   if (!words.length) return { hits: [], all: true };
-  const phrase = split(query).join(" ");
+  const phrase = words.join(" ");
   const scored = entries.map((e) => {
     let found = 0;
     let score = 0;
@@ -68,7 +70,7 @@ export function search(query: string, entries: Entry[] = ENTRIES): { hits: Hit[]
       if (points) found += 1;
       score += points;
     }
-    if ([e.topic.title, ...e.topic.terms].some((t) => split(t).join(" ") === phrase)) score += WEIGHT.title;
+    if ([e.topic.title, ...e.topic.terms].some((t) => searchWords(t).join(" ") === phrase)) score += WEIGHT.title;
     const matches = (l: Entry["lines"][number]) => words.filter((w) => has(l.words, w)).length;
     const best = e.lines.reduce((a, b) => (matches(b) > matches(a) ? b : a), e.lines[0]!);
     return { topic: e.topic, line: best.text, found, score };

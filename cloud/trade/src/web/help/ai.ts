@@ -24,7 +24,7 @@ export const AI: Section = {
         {
           list: [
             "The models get no tools. They cannot place orders, change settings, send messages or read keys.",
-            "Claude is sent figures, tickers and headlines. It never gets names, email addresses, account numbers or keys.",
+            "Claude is sent figures, tickers, company names, headlines, the risk profile and the bot's last error message. It is not given your name, email address, account number or keys.",
             "Their answers must fit a fixed form, and are shown only as text.",
           ],
         },
@@ -70,7 +70,7 @@ export const AI: Section = {
       terms: ["news", "good bad neutral", "sentiment", "Llama", "Workers AI"],
       body: [
         `Every evening the app stores new headlines about the listed stocks from Alpaca. A model on Cloudflare AI labels each one good, bad or neutral, and says how much it matters.`,
-        `An article that names more than four listed stocks is skipped, because it says little about any of them. Headlines are deleted after ${F.newsKeptDays} days.`,
+        `An article that names more than ${F.newsMaxStocks} listed stocks is skipped, because it says little about any of them. Headlines are deleted after ${F.newsKeptDays} days.`,
         "The labels are only used in Claude's forecasts. They never affect a trade.",
       ],
     },

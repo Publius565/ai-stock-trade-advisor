@@ -24,7 +24,8 @@ export const RUNNING: Section = {
       terms: ["local", "development", "test", "simulated", "demo", "localhost"],
       body: [
         "It needs Node 22 or newer, and no Cloudflare account. In `cloud/trade`:",
-        { code: "npm install\ncp .dev.vars.example .dev.vars\nnpm run db:setup:local\nnpm run preview" },
+        { code: "npm install\ncp -n .dev.vars.example .dev.vars\nnpm run db:setup:local\nnpm run preview" },
+        "The second line makes a settings file, and leaves one you already have as it is. Yours holds your Alpaca keys, so never copy over it.",
         "Then open `http://127.0.0.1:8787`. The sign-in page fills in the demo user.",
         "Without Alpaca keys it uses a simulated broker with invented prices, and says so on screen. The schedules do not run by themselves there. `cloud/trade/README.md` shows how to start one check by hand.",
       ],

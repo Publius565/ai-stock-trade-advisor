@@ -19,14 +19,14 @@ export const STACK: Section = {
               ["Alpaca, market data", "Latest and past prices, and headlines", "Bot, Home, Trade, Research", "`data.alpaca.markets`"],
               ["Cloudflare Workers", "Runs the app and its two schedules", "Everything", "Worker `trade-advisor`"],
               ["Cloudflare static assets", "Holds the built pages, this one included", "Every page", "`ASSETS`"],
-              ["Cloudflare D1", "The database", "Every page but Help", "`DB`, named `agent-green-db`"],
+              ["Cloudflare D1", "The database", "Every page, if only to check that you are signed in", "`DB`, named `agent-green-db`"],
               ["Cloudflare Access", "The first sign-in step, in front of the app", "Signing in", "`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`"],
               ["Cloudflare rate limiting", `Allows ${F.signInsPerMinute} sign-in attempts a minute from one address`, "Signing in", "`LOGIN_LIMITER`"],
               ["Cloudflare Workers AI", "Labels headlines", "Research", "`AI`"],
               ["Cloudflare Email", "Sends reviews, alerts and sign-in notices", "Your inbox", "`REVIEW_EMAIL`"],
               ["Claude API, by Anthropic", "Writes reviews and forecasts", "Bot, Research, Home", "`claude.ts`"],
               ["Google Fonts", "The two typefaces", "Every page", "`fonts.googleapis.com`, `fonts.gstatic.com`"],
-              ["Alpha Vantage", "A second source for the Scanner page. Only asked when no Alpaca keys are set", "Scanner, which is not in the menu", "`www.alphavantage.co`"],
+              ["Alpha Vantage", "A second source for the Scanner page, when running the app locally without Alpaca keys", "Never on the live app", "`www.alphavantage.co`"],
               ["GitHub", "Keeps the code, and tests every change before it is merged", "Not used by the running app", "`ai-stock-trade-advisor`"],
             ],
           },
@@ -38,7 +38,7 @@ export const STACK: Section = {
     {
       id: "schedules",
       title: "Schedules",
-      terms: ["cron", "timer", "background jobs", "every 5 minutes", "automation"],
+      terms: ["cron", "timer", "background jobs", "every 5 minutes", "how often it checks", "automation"],
       body: [
         "Cloudflare starts both, whether or not the app is open. They are set in `wrangler.jsonc`, in UTC.",
         {
@@ -98,13 +98,13 @@ export const STACK: Section = {
           table: {
             head: ["Name", "What it is for", "Without it"],
             rows: [
-              ["`ALPACA_API_KEY`, `ALPACA_SECRET_KEY`", "The paper account", "The bot stops, and trading pages show an error"],
+              ["`ALPACA_API_KEY`, `ALPACA_SECRET_KEY`", "The paper account", "Every check fails, so the bot cannot trade, and trading pages show an error. The Bot page can still say Running"],
               ["`ANTHROPIC_API_KEY`", "Claude's reviews and forecasts", "Both are off"],
               ["`REVIEW_EMAIL_FROM`", "The address emails are sent from", "No emails"],
               ["`APP_URL`", "The button in emails", "Emails have no button"],
               ["`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`", "Checking Cloudflare Access's answer", "The app is closed"],
               ["`ALPACA_DATA_PLAN`", "`basic` (free) or `plus`: which prices Alpaca gives", "`basic`"],
-              ["`ALPHA_VANTAGE_API_KEY`", "The Scanner page, when there are no Alpaca keys", "Nothing changes"],
+              ["`ALPHA_VANTAGE_API_KEY`", "The Scanner page, when running locally without Alpaca keys", "Nothing changes on the live app"],
               ["`ALPACA_BASE_URL`", "Only Alpaca's paper address is accepted", "The paper address is used"],
             ],
           },
