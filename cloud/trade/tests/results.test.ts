@@ -353,6 +353,13 @@ describe("the results request", () => {
     await startBot(env, USER, utc(FIRST, "14:00"), false);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.stubGlobal("fetch", () => Promise.reject(new Error("offline")));
+    const held = [{ symbol: "FAKE", quantity: 1, avg_entry_price: 1, current_price: 2 }];
+    const simulated = vi.spyOn(MockBroker.prototype, "getPositions").mockResolvedValue(held);
+    expect((await getResults(env, USER, utc(FIRST, "14:00"))).holdings).toHaveLength(1);
+    await env.DB.prepare(`UPDATE trade_bot_config SET run_broker = 'alpaca'`).run();
+    expect((await getResults(env, USER, utc(FIRST, "14:00"))).holdings).toBeNull(); // never invented holdings in a real run
+    await env.DB.prepare(`UPDATE trade_bot_config SET run_broker = 'mock'`).run();
+    simulated.mockRestore();
     const keys = { ...env, ALPACA_API_KEY: "test", ALPACA_SECRET_KEY: "test" } as Env;
     expect((await getResults(keys, USER, utc(FIRST, "14:00"))).holdings).toBeNull(); // another broker
     await env.DB.prepare(`UPDATE trade_bot_config SET run_broker = 'alpaca'`).run();

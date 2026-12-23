@@ -55,6 +55,7 @@ it("sends the header that makes Cloudflare Access answer 401", async () => {
   reply = () => Response.json({ ok: true }, { headers: { "X-Agent-Green": "1" } });
   await api.api.stopBot();
   await api.api.login("a@example.com", "x");
+  await api.api.getResults(); // the Home page's request
   for (const [, init] of vi.mocked(fetch).mock.calls) expect(init!.headers).toMatchObject({ "X-Requested-With": "XMLHttpRequest" });
   expect(vi.mocked(fetch).mock.calls[1]![1]!.headers).toMatchObject({ "Content-Type": "application/json" });
 });

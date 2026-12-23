@@ -11,6 +11,7 @@ import { TradePage } from "./pages/TradePage";
 import { PositionsPage } from "./pages/PositionsPage";
 import { BotPage } from "./pages/BotPage";
 import { ResearchPage } from "./pages/ResearchPage";
+import { VERSION } from "./version";
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -59,7 +60,10 @@ function Shell({ children }: { children: React.ReactNode }) {
           {error && <p className="error" role="alert">{error}</p>}
         </div>
       </aside>
-      <main className="main">{children}</main>
+      <div className="content">
+        <main className="main">{children}</main>
+        <footer className="footer">Version {VERSION}</footer>
+      </div>
     </div>
   );
 }
