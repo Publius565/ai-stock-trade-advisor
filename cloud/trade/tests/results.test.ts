@@ -2,12 +2,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Results } from "../src/web/api";
 import { axisTicks, heldNow, summarize } from "../src/web/results";
 import { createApp } from "../src/worker/app";
-import { runTick, sellOut, startBot } from "../src/worker/lib/bot";
+import { getConfig, runTick, sellOut, startBot } from "../src/worker/lib/bot";
 import type { Broker } from "../src/worker/lib/broker";
 import { MockBroker } from "../src/worker/lib/mock";
 import { submitOrder } from "../src/worker/lib/orders";
 import { getForecastDays, getRecord } from "../src/worker/lib/forecast";
-import { closedTrades, getResults, type Fill } from "../src/worker/lib/results";
+import { getGains } from "../src/worker/lib/gains";
+import { followTrades, getResults, type Fill } from "../src/worker/lib/results";
 import { recordDay } from "../src/worker/lib/scorecard";
 import { ensureStockList } from "../src/worker/lib/stocklist";
 import type { Env } from "../src/worker/types";
@@ -20,6 +21,7 @@ const at = (time: string) => new Date(time).getTime() / 1000;
 /** For a sale, `broker` is the shares and average cost it reported just before. */
 const fill = (side: "buy" | "sell", quantity: number, price: number, day: string, broker?: [number, number], over: Partial<Fill> = {}): Fill =>
   ({ symbol: "AAA", side, quantity, price, held_before: broker?.[0] ?? null, cost_before: broker?.[1] ?? null, at: at(`${day}T15:00:00Z`), ...over });
+const closedTrades = (fills: Fill[]) => followTrades(fills).trades;
 const profits = (fills: Fill[]) => closedTrades(fills).map((t) => Math.round(t.profit * 1e6) / 1e6);
 
 describe("profit on closed trades", () => {
@@ -78,8 +80,8 @@ describe("profit on closed trades", () => {
     expect(profits([fill("buy", 10, 100, "2026-11-02"), fill("sell", 4, 110, "2026-12-01"), fill("sell", 6, 90, "2027-01-04")])).toEqual([40, -60]);
   });
 
-  it("leaves out a sale whose cost is unknown, and carries on after it", () => {
-    expect(profits([
+  it("leaves out a sale whose cost is unknown, counts it, and carries on after it", () => {
+    const fills = [
       fill("sell", 1, 50, "2026-11-02", undefined, { symbol: "NEW" }),
       fill("buy", 10, 100, "2026-11-02"),
       fill("sell", 100, 11, "2026-12-01"), // split, on an order without the broker's numbers
@@ -87,7 +89,10 @@ describe("profit on closed trades", () => {
       fill("sell", 5, 13, "2027-02-01", [50, 0], { cost_before: null }), // split, and the broker sent no cost
       fill("buy", 10, 12, "2027-03-01"),
       fill("sell", 10, 13, "2027-04-01", [10, 12]),
-    ])).toEqual([10]);
+    ];
+    expect(profits(fills)).toEqual([10]);
+    expect(followTrades(fills)).toMatchObject({ left_out: 3, holding: false });
+    expect(followTrades([fill("buy", 10, 100, "2026-11-02"), fill("sell", 4, 110, "2026-12-01")])).toMatchObject({ left_out: 0, holding: true });
   });
 });
 
@@ -152,6 +157,7 @@ const data = (over: Partial<Results> = {}): Results => ({
     { day: "2026-12-18", symbol: "BBB", quantity: 1, paid: 10, sold: 9, profit: -1 },
     { day: "2026-12-18", symbol: "CCC", quantity: 1, paid: 10, sold: 10, profit: 0.001 },
   ],
+  sales_left_out: 0,
   holdings: [],
   forecasts: [{ day: "2026-12-11", right: 40, wrong: 60 }, { day: "2026-12-18", right: 55, wrong: 45 }],
   ...over,
@@ -336,6 +342,9 @@ describe("the results request", () => {
     expect(trades!.length).toBeGreaterThan(10);
     // Prices moved a few percent in a day. Counted the old way, each would show a loss of about 90%.
     for (const t of trades!) expect(Math.abs(t.sold / t.paid - 1), t.symbol).toBeLessThan(0.05);
+    // The Bot page shows the same total as the Home page.
+    const gains = await getGains(env.DB, await getConfig(env.DB, USER), []);
+    expect(gains!.realized).toBeCloseTo(trades!.reduce((t, x) => t + x.profit, 0), 1);
   });
 
   it("says when the broker cannot be asked what is held", async () => {

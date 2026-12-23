@@ -37,9 +37,10 @@ export type ClosedTrade = {
  * by hand, and the broker's average cost is used. It is not used every time, because the broker
  * works it out differently after a partial sale and the profits would not add up.
  * So a split that follows a partial sale can still leave a profit somewhat off.
- * A sale whose cost is not known is left out.
+ * A sale whose cost is not known is left out of the trades and counted, so a page can say so.
  */
-export function closedTrades(fills: Fill[]): ClosedTrade[] {
+export function followTrades(fills: Fill[]): { trades: ClosedTrade[]; left_out: number; holding: boolean } {
+  let left_out = 0;
   const held = new Map<string, { shares: number; paid: number }>();
   const trades = new Map<string, ClosedTrade>();
   for (const f of fills) {
@@ -54,6 +55,7 @@ export function closedTrades(fills: Fill[]): ClosedTrade[] {
     const left = shares - f.quantity;
     if (!paid || left < -shares * SAME_SHARES) {
       held.delete(f.symbol);
+      left_out += 1;
       continue;
     }
     if (left > shares * SAME_SHARES) held.set(f.symbol, { shares: left, paid });
@@ -71,7 +73,26 @@ export function closedTrades(fills: Fill[]): ClosedTrade[] {
       profit: t.profit + f.quantity * (f.price - paid),
     });
   }
-  return [...trades.values()].sort((a, b) => a.day.localeCompare(b.day));
+  return { trades: [...trades.values()].sort((a, b) => a.day.localeCompare(b.day)), left_out, holding: held.size > 0 };
+}
+
+/**
+ * What the bot bought and sold in its current run. A cancelled order can still have filled in
+ * part. In the order they were sent, because a fill can be recorded late.
+ */
+export async function runFills(db: D1Database, config: BotConfig): Promise<Fill[]> {
+  const rows = await db
+    .prepare(
+      `SELECT symbol, side, filled_quantity AS quantity, filled_price AS price, held_before, cost_before,
+              COALESCE(filled_at, created_at) AS at
+       FROM trade_orders
+       WHERE user_id = ? AND broker = ? AND created_at >= ? AND source = 'bot'
+         AND filled_quantity > 0 AND filled_price IS NOT NULL
+       ORDER BY created_at, rowid`,
+    )
+    .bind(config.user_id, config.run_broker, config.run_started_at)
+    .all<Fill>();
+  return rows.results;
 }
 
 /** Everything the Home page charts, for the current run. The page picks the time period. */
@@ -87,26 +108,16 @@ export async function getResults(env: Env, userId: string, now: Date) {
       )
       .bind(userId, config.run_broker, config.run_started_at)
       .all<{ day: string; value: number; spy_pct: number | null; list_pct: number | null }>(),
-    // A cancelled order can still have filled in part. In the order they were sent, because a fill
-    // can be recorded late.
-    env.DB
-      .prepare(
-        `SELECT symbol, side, filled_quantity AS quantity, filled_price AS price, held_before, cost_before,
-                COALESCE(filled_at, created_at) AS at
-         FROM trade_orders
-         WHERE user_id = ? AND broker = ? AND created_at >= ? AND source = 'bot'
-           AND filled_quantity > 0 AND filled_price IS NOT NULL
-         ORDER BY created_at, rowid`,
-      )
-      .bind(userId, config.run_broker, config.run_started_at)
-      .all<Fill>(),
+    runFills(env.DB, config),
     getHoldings(env, config, now),
     getForecastDays(env.DB, started),
   ]);
+  const { trades, left_out } = followTrades(fills);
   return {
     run: { started_day: started, capital: config.run_capital, simulated: config.run_broker === "mock" },
     days: days.results,
-    trades: closedTrades(fills.results),
+    trades,
+    sales_left_out: left_out,
     holdings,
     forecasts,
   };

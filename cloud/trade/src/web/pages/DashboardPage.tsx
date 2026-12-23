@@ -49,10 +49,11 @@ export function DashboardPage() {
   );
 }
 
-function RunResults({ data }: { data: Results }) {
+export function RunResults({ data }: { data: Results }) {
   const [period, setPeriod] = useState<Period>("month");
   const s = useMemo(() => summarize(data, period), [data, period]);
   const held = useMemo(() => data.holdings && heldNow(data.holdings), [data]);
+  const unpriced = (data.holdings?.length ?? 0) - (held?.rows.length ?? 0);
   const ahead = s.run_pct != null && s.spy_pct != null ? s.run_pct - s.spy_pct : null;
 
   return (
@@ -74,7 +75,7 @@ function RunResults({ data }: { data: Results }) {
 
       <div className="panel">
         <div className="stat-row">
-          <Stat label="Profit" value={s.profit == null ? "—" : signedUsd(s.profit)} tone={tone(s.profit)} />
+          <Stat label="Change in value" value={s.profit == null ? "—" : signedUsd(s.profit)} tone={tone(s.profit)} />
           <Stat label="Return" value={pct(s.run_pct)} tone={tone(s.run_pct)} />
           <Stat
             label={ahead != null && ahead < 0 ? "Behind SPY by" : "Ahead of SPY by"}
@@ -82,6 +83,7 @@ function RunResults({ data }: { data: Results }) {
             tone={tone(ahead)}
           />
         </div>
+        <p className="muted small">The change in value counts stocks still held as well as sales, so not all of it is realized profit.</p>
       </div>
 
       <div className="panel">
@@ -96,11 +98,11 @@ function RunResults({ data }: { data: Results }) {
         />
         <Donut
           title="Closed trades" tally={s.trade_tally} good="Won" bad="Lost" even="Broke even" empty="Nothing sold in this period."
-          note={s.trades.length ? `Together: ${signedUsd(s.trade_profit)}. A few big losses can outweigh many wins.` : undefined}
+          note={s.trades.length ? `Realized profit: ${signedUsd(s.trade_profit)}. A few big losses can outweigh many wins.` : undefined}
         />
         <Donut
           title="Stocks held now" tally={held?.tally ?? { good: 0, bad: 0, even: 0 }} good="Up" bad="Down" even="At cost"
-          empty={held ? "Nothing held." : "The broker could not be reached."} note={held?.rows.length ? `Together: ${signedUsd(held.profit)} against what was paid, whatever the period.` : undefined}
+          empty={held ? "Nothing held." : "The broker could not be reached."} note={held?.rows.length ? `Unrealized gain: ${signedUsd(held.profit)} against what was paid, whatever the period.${unpriced ? ` ${unpriced} without a price left out.` : ""}` : undefined}
         />
         <Donut title="Claude's forecasts" tally={s.forecasts} good="Right" bad="Wrong" empty="None checked in this period." note={s.forecasts.good + s.forecasts.bad ? "On trial. The bot does not use them." : undefined} />
       </div>
@@ -112,6 +114,11 @@ function RunResults({ data }: { data: Results }) {
 
       <div className="panel">
         <h3>Closed trades</h3>
+        {data.sales_left_out > 0 && (
+          <p className="muted small">
+            {data.sales_left_out} {data.sales_left_out === 1 ? "sale" : "sales"} in this run left out, because what was paid is not known.
+          </p>
+        )}
         <Trades
           empty="Nothing sold in this period."
           columns={["Stock", "Sold on", "Shares", "Paid", "Sold at"]}
@@ -149,7 +156,7 @@ function Groups({ groups, unit }: { groups: Group[]; unit: "day" | "week" | "mon
       <table className="table numeric">
         <thead>
           <tr>
-            <th>{UNITS[unit]}</th><th>Profit</th><th>Return</th><th>SPY</th>
+            <th>{UNITS[unit]}</th><th>Change in value</th><th>Return</th><th>SPY</th>
             {unit !== "day" && <th>Days up / down</th>}
             <th>Trades won / lost</th><th>Forecasts right / wrong</th>
           </tr>

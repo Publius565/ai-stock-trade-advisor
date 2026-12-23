@@ -83,6 +83,8 @@ export type Results = {
   run: { started_day: string; capital: number; simulated: boolean };
   days: Array<{ day: string; value: number; spy_pct: number | null; list_pct: number | null }>;
   trades: Array<{ day: string; symbol: string; quantity: number; paid: number; sold: number; profit: number }>;
+  /** Sales in the run that are not in trades, because what was paid is not known. */
+  sales_left_out: number;
   /** Null when the broker cannot be reached. */
   holdings: Array<{ symbol: string; quantity: number; paid: number; price: number | null }> | null;
   forecasts: Array<{ day: string; right: number; wrong: number }>;

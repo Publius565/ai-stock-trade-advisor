@@ -197,9 +197,9 @@ export function Scorecard({ card, gains }: { card: NonNullable<BotStatus["scorec
         <Stat label="Largest fall" value={`${card.max_drawdown_pct.toFixed(1)}%`} />
       </div>
       <p className="muted small">
-        The unrealized gain is on stocks the bot still holds, against what it paid for them. It is not a profit until they are sold. The realized profit is from stocks sold in this run.
+        The unrealized gain is on stocks the bot still holds, against what it paid for them. It is not a profit until they are sold. The realized profit is from stocks the bot has sold in this run.
         {gains && unrealized == null && " The unrealized gain is not known right now, because the broker's prices are missing."}
-        {gains && realized == null && " The realized profit is not known, because more shares of a stock were sold than bought, as after a stock split."}
+        {gains && realized == null && " The realized profit is not known, because what was paid for a stock it sold is not known."}
       </p>
       {card.last_day ? (
         <>
