@@ -513,3 +513,177 @@ label.check input {
 button.more {
   margin-top: 0.75rem;
 }
+
+/* Help */
+.help .page-title:focus {
+  outline: none;
+}
+
+.help-search {
+  max-width: 34rem;
+  margin-bottom: 1.25rem;
+}
+
+.help-search input {
+  margin-bottom: 0.5rem;
+}
+
+.help-search p {
+  margin: 0;
+}
+
+.help-contents {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+  gap: 1rem;
+}
+
+.help-contents .panel {
+  margin: 0;
+}
+
+.help-contents h3,
+.help-contents p {
+  margin: 0 0 0.35rem;
+}
+
+.help-contents ul,
+.help-index ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.help-contents li,
+.help-index li {
+  padding: 0.25rem 0;
+  break-inside: avoid;
+}
+
+.help-hit {
+  border-top: 1px solid var(--border);
+  padding: 0.75rem 0;
+}
+
+.help-hit p {
+  margin: 0.25rem 0 0;
+  max-width: 75ch;
+}
+
+.help mark {
+  background: var(--accent-soft);
+  color: var(--ink);
+  border-bottom: 2px solid var(--accent);
+}
+
+.help-index {
+  columns: 16rem;
+  column-gap: 1.5rem;
+}
+
+.help-index h4 {
+  margin: 0.75rem 0 0.15rem;
+  break-after: avoid;
+}
+
+.help-topic {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.help-topic nav button {
+  display: none;
+}
+
+.help-topic nav h4 {
+  margin: 0.9rem 0 0.2rem;
+  font-size: 0.85rem;
+}
+
+.help-topic nav section:first-child h4 {
+  margin-top: 0;
+}
+
+.help-topic nav a {
+  display: block;
+  padding: 0.25rem 0.5rem;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.help-topic nav a:hover,
+.help-topic nav a.active {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.help-topic article h3 {
+  font-size: 1.35rem;
+}
+
+.help-topic article > p,
+.help-topic article li {
+  max-width: 72ch;
+  line-height: 1.55;
+}
+
+.help-topic article li {
+  margin-bottom: 0.4rem;
+}
+
+.help-topic article > .muted {
+  margin: 0;
+}
+
+.help-topic td {
+  vertical-align: top;
+}
+
+.help code {
+  background: var(--bg-elevated);
+  border-radius: 4px;
+  padding: 0.1rem 0.3rem;
+  font-size: 0.88em;
+  overflow-wrap: anywhere;
+}
+
+.help pre {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem;
+  overflow-x: auto;
+}
+
+.help pre code {
+  padding: 0;
+  overflow-wrap: normal;
+}
+
+.help-next {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+  border-top: 1px solid var(--border);
+  margin: 1.5rem 0 0;
+  padding-top: 1rem;
+}
+
+@media (max-width: 1000px) {
+  .help-topic {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .help-topic nav button {
+    display: block;
+  }
+  .help-topic nav:not(.open) > div {
+    display: none;
+  }
+  .help-topic nav.open > div {
+    padding: 0.75rem 0;
+  }
+}
