@@ -276,7 +276,7 @@ export const api = {
     return parseJson<Research>(res);
   },
   async getResults() {
-    const res = await fetch("/api/bot/results", { credentials: "include" });
+    const res = await send("/api/bot/results", { credentials: "include" });
     return parseJson<Results | { run: null }>(res);
   },
   async getReviews() {
