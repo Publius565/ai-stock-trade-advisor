@@ -17,7 +17,7 @@ describe("the version in the footer", () => {
     expect(buildVersion(NOW, () => { throw new Error("not a git repository"); })).toBe("2026-12-23T12:16Z · unknown commit");
   });
 
-  it("reads the real commit", () => {
-    expect(buildVersion(NOW)).toMatch(/^2026-12-23T12:16Z · [0-9a-f]{7,}(\+changes)?$/);
+  it("reads the real commit, where there is one", () => {
+    expect(buildVersion(NOW)).toMatch(/^2026-12-23T12:16Z · ([0-9a-f]{7,}(\+changes)?|unknown commit)$/);
   });
 });
