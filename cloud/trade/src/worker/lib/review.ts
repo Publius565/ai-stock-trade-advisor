@@ -3,12 +3,13 @@ import { getConfig, getScorecard, type BotConfig } from "./bot";
 import { newId } from "./crypto";
 import { emailOn, emailProblem, sendEmail, sign, usd, type Mail } from "./email";
 import { addDays, easternTime } from "./session";
+import { createBroker } from "./broker";
 import { askClaude, CAP_REACHED, MODEL, MONTHLY_CAP_USD, monthStart, mostItCanCost, SPENT_SQL, spentThisMonth } from "./claude";
 import { createMarket } from "./market";
 import { MOMENTUM_SHARE, RULES } from "./strategy";
 
 /**
- * A daily summary of the bot's log, written by Claude. It only reads: Claude gets
+ * A summary of the bot's log, written by Claude each week and on days with trades. It only reads: Claude gets
  * figures worked out here, has no tools, and its answer is stored and shown as text.
  * Nothing in this file may place an order or change a setting.
  */
@@ -16,7 +17,8 @@ import { MOMENTUM_SHARE, RULES } from "./strategy";
 const MAX_OUTPUT_TOKENS = 8000;
 const TIMEOUT_MS = 180_000;
 const PENDING_SECONDS = 10 * 60;
-const LONGEST_PERIOD_SECONDS = 7 * 86400;
+/** Two weeks, so a missed Friday is still covered. */
+const LONGEST_PERIOD_SECONDS = 14 * 86400;
 const EMAIL_RETRY_SECONDS = 12 * 3600;
 /** 4 PM Eastern Time. */
 const CLOSE_MINUTES = 16 * 60;
@@ -46,16 +48,16 @@ const SCHEMA = {
   additionalProperties: false,
   required: ["headline", "what_moved_it", "what_it_did", "anything_odd"],
   properties: {
-    headline: { type: "string", description: "One plain sentence on the day" },
+    headline: { type: "string", description: "One plain sentence on the period" },
     what_moved_it: {
       type: "array",
       items: { type: "string" },
-      description: "Up to 3 short points: the stocks that helped or hurt most, and how the day compared with SPY",
+      description: "Up to 3 short points: the stocks that helped or hurt most, and how the period compared with SPY",
     },
     what_it_did: {
       type: "array",
       items: { type: "string" },
-      description: "Up to 3 short points on what was bought and sold, and why. Empty on a day without trades",
+      description: "Up to 3 short points on what was bought and sold, and why. Empty when there were no trades",
     },
     anything_odd: {
       type: "array",
@@ -65,11 +67,12 @@ const SCHEMA = {
   },
 };
 
-const SYSTEM = `You write the daily review of an automated paper-trading portfolio for its owner, who is not a professional trader. It follows one fixed strategy and changes its holdings about once a month. The run measures whether that strategy does as well as it did on past prices.
+const SYSTEM = `You write the review of an automated paper-trading portfolio for its owner, who is not a professional trader. It follows one fixed strategy and changes its holdings about once a month. The run measures whether that strategy does as well as it did on past prices.
 
 Write in plain English, in short points a busy person can read in under a minute. Use US dollars and Eastern Time.
 
 - Use only the figures in the data. Do not estimate, extrapolate or fill in anything missing. You have no news: never say why a stock moved.
+- The period is one trading day or up to a week or two: go by its dates, and do not call a week "today".
 - Describe what happened. Do not recommend trades, predict prices, or suggest changing the strategy or settings: they stay fixed during a run.
 - Do not draw conclusions about whether the strategy works from a day, a week or a month. Most days have no trades, and that is how it is meant to work.
 - "anything_odd" is for signs that the bot or its data is not working as described: orders refused or not filled, the monthly change not finished, results outside the normal range, errors. A losing day is not odd in itself. Leave it empty if there is nothing.
@@ -125,6 +128,9 @@ export async function reviewDay(env: Env, userId: string, at: Date): Promise<str
   const facts = await collectFacts(env, config, broker, period);
   if (!facts) return "nothing to review";
 
+  const traded = facts.figures.buys + facts.figures.sells > 0;
+  if (!traded && !(await weekIsOver(env, userId, facts.firstDay, tradeDate, end))) return "waiting for the end of the week";
+
   const prompt = `Review this period.\n\n${JSON.stringify(facts.data)}`;
   const question = { system: SYSTEM, prompt, schema: SCHEMA, maxTokens: MAX_OUTPUT_TOKENS, timeoutMs: TIMEOUT_MS };
   const most = mostItCanCost(question);
@@ -150,6 +156,20 @@ export async function reviewDay(env: Env, userId: string, at: Date): Promise<str
     )
     .run();
   return outcome.review ? "written" : `failed: ${outcome.error}`;
+}
+
+/**
+ * A quiet week gets one review, after its last trading day. That is a Thursday when Friday
+ * is a holiday. A week whose review failed is picked up at the next chance.
+ */
+async function weekIsOver(env: Env, userId: string, firstDay: string, today: string, nowSec: number): Promise<boolean> {
+  const weekday = (d: string) => (new Date(`${d}T12:00:00Z`).getUTCDay() + 6) % 7; // Monday is 0
+  const monday = addDays(today, -weekday(today));
+  if (firstDay < monday) return true;
+  const friday = addDays(monday, 4);
+  if (today >= friday) return true;
+  const broker = await createBroker(env, userId, new Date(nowSec * 1000));
+  return !(await broker.getCalendar(addDays(today, 1), friday)).some((d) => d.date > today && d.date <= friday);
 }
 
 /**
@@ -227,7 +247,7 @@ async function collectFacts(env: Env, config: BotConfig, broker: string, period:
   if (config.run_capital == null) return null;
   const db = env.DB;
   const run = [config.user_id, broker, config.run_started_at] as const;
-  const [after, before, orders, refused] = (await db.batch([
+  const [after, before, orders, refused, earliest] = (await db.batch([
     db
       .prepare(
         `SELECT day, at, value, spy_pct, list_pct, holdings FROM strategy_days
@@ -254,11 +274,18 @@ async function collectFacts(env: Env, config: BotConfig, broker: string, period:
          WHERE user_id = ? AND broker = ? AND source = 'bot' AND created_at > ? AND created_at <= ? AND status = 'rejected' LIMIT 10`,
       )
       .bind(config.user_id, broker, period.start, period.end),
+    db
+      .prepare(
+        `SELECT MIN(day) AS day FROM strategy_days
+         WHERE user_id = ? AND broker = ? AND run_started_at = ? AND at > ? AND at <= ?`,
+      )
+      .bind(...run, period.start, period.end),
   ])) as [
     D1Result<DayRow>,
     D1Result<DayRow>,
     D1Result<{ side: "buy" | "sell"; sent: number; filled: number; dollars: number }>,
     D1Result<{ symbol: string; side: string; message: string | null }>,
+    D1Result<{ day: string }>,
   ];
   const now = after.results[0];
   if (!now) return null;
@@ -313,7 +340,7 @@ async function collectFacts(env: Env, config: BotConfig, broker: string, period:
       normal_range_for_this_long_pct: card.normal && [round(card.normal.low_pct), round(card.normal.high_pct)],
     },
   };
-  return { figures, data };
+  return { figures, data, firstDay: earliest.results[0]!.day };
 }
 
 /** The holdings that added or cost the most money between two closes. */
@@ -413,7 +440,7 @@ export function reviewMail(row: Omit<StoredReview, "id">): Mail {
     intro: r.headline,
     sections: [
       { title: "What moved it", points: r.what_moved_it, none: "Nothing stood out." },
-      { title: "What it did", points: r.what_it_did, none: "No trades, as on most days." },
+      { title: "What it did", points: r.what_it_did, none: "No trades, as in most weeks." },
       { title: "Anything odd", points: r.anything_odd, none: "Nothing unusual." },
     ],
     footer: [

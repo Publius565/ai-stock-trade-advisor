@@ -1,6 +1,7 @@
 import type { Env } from "../types";
 import { emailOn, emailProblem, sendEmail, type Mail } from "./email";
 import { deleteOldSessions } from "./auth";
+import { emailChanges } from "./changes";
 import { isForecastTime, runForecasts } from "./forecast";
 import { collectNews } from "./news";
 import { runReviews } from "./review";
@@ -32,6 +33,7 @@ export async function runWatch(env: Env, scheduledAt: Date): Promise<void> {
   await step("watch", /^$/, () => watchBots(env, scheduledAt));
   await step("session_cleanup", /^$/, () => deleteOldSessions(env.DB, Math.floor(Date.now() / 1000)));
   await step("scorecard", /^(not|nothing)/, () => recordDay(env, scheduledAt));
+  await step("change_email", /^nothing/, () => emailChanges(env, now));
   if (isReviewTime(scheduledAt)) await step("reviews", /^$/, () => runReviews(env, scheduledAt));
   await step("stock_list", /^nothing/, () => ensureStockList(env, now));
   // Every evening, weekends included. News already stored is not fetched again.

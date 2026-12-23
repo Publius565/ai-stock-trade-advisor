@@ -241,18 +241,18 @@ function Reviews() {
     // Written once a day, so loading it with the page is enough.
     api.getReviews().then(setData, (e: Error) => setError(e.message));
   }, []);
-  if (error) return <p className="error" role="alert">Daily review could not load: {error}</p>;
+  if (error) return <p className="error" role="alert">Reviews could not load: {error}</p>;
   if (!data) return null;
   return (
     <div className="panel">
-      <h3>Daily review</h3>
+      <h3>Reviews</h3>
       <p className="muted small">
-        Claude reads the day's figures after the 4 PM ET close and sums them up. It cannot trade or change settings, and its wording can be wrong.
+        Claude sums up each week after its last close, and each day the bot trades. It cannot trade or change settings, and its wording can be wrong.
       </p>
       {!data.enabled && <p className="muted">Off. It starts once a Claude API key is added.</p>}
       {data.problem && <p className="error" role="alert">Last review: {data.problem}</p>}
       {data.enabled && data.reviews.length === 0 && (
-        <p className="muted">Nothing yet. The first one comes after the bot's first trading day.</p>
+        <p className="muted">Nothing yet. The first one comes after the bot's first trades.</p>
       )}
       {data.reviews.map((r, i) => (
         <details key={r.id} open={i === 0} className="review">
@@ -268,7 +268,7 @@ function Reviews() {
             {r.emailed && " Emailed."}
           </p>
           <Points title="What moved it" points={r.review.what_moved_it} none="Nothing stood out." />
-          <Points title="What it did" points={r.review.what_it_did} none="No trades, as on most days." />
+          <Points title="What it did" points={r.review.what_it_did} none="No trades, as in most weeks." />
           <Points title="Anything odd" points={r.review.anything_odd} none="Nothing unusual." />
         </details>
       ))}

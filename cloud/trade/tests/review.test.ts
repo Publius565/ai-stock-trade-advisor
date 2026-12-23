@@ -6,6 +6,7 @@ import worker from "../src/worker/index";
 import { getConfig, runTick, startBot, stopBot } from "../src/worker/lib/bot";
 import { MONTHLY_CAP_USD } from "../src/worker/lib/claude";
 import { getReviews, parseReview, reviewDay, runReviews } from "../src/worker/lib/review";
+import { MockBroker } from "../src/worker/lib/mock";
 import { ensureStockList } from "../src/worker/lib/stocklist";
 import { findProblem, isReviewTime, WATCH_CRON } from "../src/worker/lib/watch";
 import type { Env } from "../src/worker/types";
@@ -153,6 +154,52 @@ describe("daily review", () => {
     const { reviews } = await getReviews(env, USER);
     // The same $3.80 again at the end of day two is no change.
     expect(reviews[0]).toMatchObject({ trade_date: "2026-12-22", figures: { buys: 1, net_change: 0, run_net: 3.8 } });
+  });
+
+  /** A day without trades: only the scorecard entry. */
+  async function quietDay(env: Env, day: string, value = 100_003.8) {
+    await addDay(env, day, value);
+    await env.DB.prepare("DELETE FROM trade_orders WHERE id LIKE ?").bind(`o${day}%`).run();
+  }
+  const evening = (day: string) => { const at = new Date(`${day}T21:52:00Z`); vi.setSystemTime(at); return at; };
+
+  it("reviews a quiet week once, after its last trading day", async () => {
+    const env = await setUp(); // Monday the 21st had trades
+    expect(await reviewDay(env, USER, evening("2026-12-21"))).toBe("written");
+    for (const day of ["2026-12-22", "2026-12-23", "2026-12-24"]) {
+      await quietDay(env, day);
+      expect(await reviewDay(env, USER, evening(day)), day).toBe("waiting for the end of the week");
+    }
+    await quietDay(env, "2026-12-25", 100_100);
+    expect(await reviewDay(env, USER, evening("2026-12-25"))).toBe("written");
+    expect(calls).toHaveLength(2);
+    const { reviews } = await getReviews(env, USER);
+    expect(reviews[0]).toMatchObject({ trade_date: "2026-12-25", figures: { buys: 0, sells: 0, net_change: 96.2 } });
+    const sent = JSON.parse(calls[1]!.body.messages[0].content.split("\n\n")[1]);
+    expect(sent.period).toEqual({ from: "2026-12-21", to: "2026-12-25" });
+
+    await quietDay(env, "2026-12-28");
+    expect(await reviewDay(env, USER, evening("2026-12-28"))).toBe("waiting for the end of the week");
+  });
+
+  it("uses Thursday when Friday is a holiday", async () => {
+    const env = await setUp();
+    await reviewDay(env, USER, evening("2026-12-21"));
+    await quietDay(env, "2026-12-24");
+    vi.spyOn(MockBroker.prototype, "getCalendar").mockResolvedValue([]); // no trading on the 25th
+    expect(await reviewDay(env, USER, evening("2026-12-24"))).toBe("written");
+  });
+
+  it("picks up a week whose review failed at the next chance", async () => {
+    const env = await setUp();
+    await reviewDay(env, USER, evening("2026-12-21"));
+    await quietDay(env, "2026-12-24");
+    await quietDay(env, "2026-12-25");
+    reply = { status: 500, body: { type: "error", error: { type: "api_error", message: "down" } } };
+    expect(await reviewDay(env, USER, evening("2026-12-25"))).toMatch(/^failed/);
+    reply = { body: message(JSON.stringify(GOOD)) };
+    await quietDay(env, "2026-12-28");
+    expect(await reviewDay(env, USER, evening("2026-12-28"))).toBe("written");
   });
 
   it("does nothing without a key, a run, or any trading day", async () => {
