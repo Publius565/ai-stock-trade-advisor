@@ -88,9 +88,29 @@ describe("during a run", () => {
     vi.setSystemTime(at);
     ({ equity, positions } = await account(at));
     expect(positions).toEqual([]);
-    const { gains } = await status(); // the run has ended, so the broker is not asked
+    const { gains } = await status();
     expect(gains).toMatchObject({ unrealized: 0, unrealized_pct: 0 });
     expect(gains!.realized).toBeCloseTo(equity - 100_000, 1);
+  });
+
+  it("shows a stock that could not be sold after the run has ended", async () => {
+    const place = MockBroker.prototype.placeOrder;
+    const stuck = (await account(utc("2026-12-01", "22:00"))).positions[0]!.symbol;
+    vi.spyOn(MockBroker.prototype, "placeOrder").mockImplementation(async function (this: MockBroker, o) {
+      if (o.symbol === stuck) return { broker: "mock", broker_order_id: "", status: "rejected", filled_quantity: 0, filled_price: null, message: "halted" };
+      return place.call(this, o);
+    });
+    vi.setSystemTime(utc("2026-12-02", "14:30"));
+    await sellOut(env, USER, utc("2026-12-02", "14:30"));
+    await trade("2026-12-02");
+    vi.setSystemTime(utc("2026-12-03", "16:00"));
+    const { positions } = await account(utc("2026-12-03", "16:00"));
+    expect(positions.map((p) => p.symbol)).toEqual([stuck]);
+    const { gains, scorecard } = await status();
+    expect(gains!.unrealized).toBeCloseTo(unrealizedGain(positions)!.usd, 1);
+    expect(gains!.unrealized).not.toBe(0);
+    const final = await env.DB.prepare("SELECT value FROM strategy_days ORDER BY day DESC LIMIT 1").first<{ value: number }>();
+    expect(scorecard!.value).toBe(final?.value ?? 100_000); // the final value, not today's
   });
 
   it("still serves the page, without an unrealized gain, when the broker does not answer", async () => {
@@ -152,7 +172,7 @@ describe("the Home page", () => {
     expect(html).not.toMatch(/>Profit</);
     expect(html).toMatch(/<span class="muted">Change in value<\/span><strong class="gain">\+\$300\.00/);
     expect(html).toContain("<th>Change in value</th>");
-    expect(html).toContain("Realized profit: +$2.00");
+    expect(html).toContain("Realized profit in this period: +$2.00. A few");
     expect(html).toContain("Unrealized gain: +$30.00 against what was paid");
   });
 
@@ -160,6 +180,7 @@ describe("the Home page", () => {
     expect(page()).not.toContain("left out");
     const html = page({ sales_left_out: 2, holdings: [...data.holdings!, { symbol: "CCC", quantity: 1, paid: 5, price: null }] });
     expect(html).toContain("2 sales in this run left out");
+    expect(html).toContain("Realized profit in this period: +$2.00, without the sales left out below.");
     expect(html).toContain("1 without a price left out");
   });
 });

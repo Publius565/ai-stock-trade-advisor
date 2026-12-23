@@ -98,7 +98,7 @@ export function RunResults({ data }: { data: Results }) {
         />
         <Donut
           title="Closed trades" tally={s.trade_tally} good="Won" bad="Lost" even="Broke even" empty="Nothing sold in this period."
-          note={s.trades.length ? `Realized profit: ${signedUsd(s.trade_profit)}. A few big losses can outweigh many wins.` : undefined}
+          note={s.trades.length ? `Realized profit in this period: ${signedUsd(s.trade_profit)}${data.sales_left_out ? ", without the sales left out below" : ""}. A few big losses can outweigh many wins.` : undefined}
         />
         <Donut
           title="Stocks held now" tally={held?.tally ?? { good: 0, bad: 0, even: 0 }} good="Up" bad="Down" even="At cost"
