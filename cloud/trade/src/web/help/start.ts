@@ -25,7 +25,7 @@ export const START: Section = {
     {
       id: "pages",
       title: "A tour of the pages",
-      terms: ["menu", "navigation", "Home", "Bot page", "Research page", "Trade page", "Positions page", "Profile page", "Watchlist", "Scanner", "version", "footer", "phone", "mobile"],
+      terms: ["menu", "navigation", "Home", "Bot page", "Research page", "Trade page", "Positions page", "Profile page", "Watchlist", "Scanner", "version", "footer", "phone", "mobile", "company names", "ticker symbols", "what a company does", "Stock Analysis"],
       body: [
         {
           table: {
@@ -41,6 +41,7 @@ export const START: Section = {
             ],
           },
         },
+        "**What is this company?** Pages and emails show the company's name with its symbol. The symbol is a link to its page on Stock Analysis, a free site: \"About\" there says what the company does. The names come from the monthly stock lists, so a stock that was never on one shows only its symbol. SPY is named too. Where Claude's words or a message mention a stock, the app adds the name and the link, not Claude.",
         "**Do not trade by hand during a run.** The account's value is the scorecard, so an order on the Trade page changes the bot's result.",
         "**The version** is at the bottom of every page: when the app was built, in UTC, and the code of the commit on GitHub that it was built from. `+changes` after it means the build held edits that were not in that commit. After an update, reload a tab that was already open to see the new version.",
         "The app also works in a phone's browser. There is no separate app to install.",

@@ -29,6 +29,7 @@ import { getResults } from "./lib/results";
 import { getReviews } from "./lib/review";
 import { getForecasts } from "./lib/forecast";
 import { getGains } from "./lib/gains";
+import { getNames } from "./lib/names";
 import { getResearch } from "./lib/stocklist";
 import { fetchMovers } from "./lib/scanner";
 import {
@@ -462,6 +463,8 @@ export function createApp() {
     const [research, forecasts] = await Promise.all([getResearch(c.env), getForecasts(c.env)]);
     return c.json({ ...research, claude: forecasts });
   });
+
+  app.get("/api/names", async (c) => c.json({ names: await getNames(c.env) }));
 
   app.get("/api/bot/status", async (c) => {
     const user = c.get("user");

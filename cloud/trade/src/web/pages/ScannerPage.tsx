@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api } from "../api";
+import { Stock } from "../stocks";
 
 type Mover = {
   symbol: string;
@@ -46,7 +47,7 @@ export function ScannerPage() {
         <table className="table">
           <thead>
             <tr>
-              <th>Symbol</th>
+              <th>Stock</th>
               <th>Change %</th>
               <th>Price</th>
               <th>Volume</th>
@@ -56,7 +57,7 @@ export function ScannerPage() {
           <tbody>
             {movers.map((m) => (
               <tr key={m.symbol}>
-                <td>{m.symbol}</td>
+                <td><Stock symbol={m.symbol} /></td>
                 <td style={{ color: m.change_pct >= 0 ? "var(--accent)" : "var(--danger)" }}>
                   {m.change_pct.toFixed(2)}%
                 </td>

@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { api } from "../api";
+import { Stock } from "../stocks";
 
 type SymbolRow = { id: string; symbol: string; notes: string | null };
 type Watchlist = {
@@ -69,7 +70,7 @@ export function WatchlistPage() {
         <table className="table">
           <thead>
             <tr>
-              <th>Symbol</th>
+              <th>Stock</th>
               <th>Notes</th>
               <th />
             </tr>
@@ -77,7 +78,7 @@ export function WatchlistPage() {
           <tbody>
             {(primary?.symbols || []).map((s) => (
               <tr key={s.id}>
-                <td>{s.symbol}</td>
+                <td><Stock symbol={s.symbol} /></td>
                 <td className="muted">{s.notes || "—"}</td>
                 <td>
                   <button

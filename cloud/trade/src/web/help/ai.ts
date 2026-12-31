@@ -25,7 +25,7 @@ export const AI: Section = {
           list: [
             "The models get no tools. They cannot place orders, change settings, send messages or read keys.",
             "Claude is sent figures, tickers, company names, headlines, the risk profile and the bot's last error message. It is not given your name, email address, account number or keys.",
-            "Their answers must fit a fixed form, and are shown only as text.",
+            "Their answers must fit a fixed form, and are shown only as text. The app itself links the stock symbols in them.",
           ],
         },
         "Help uses no AI. Its search runs in your browser and costs nothing.",

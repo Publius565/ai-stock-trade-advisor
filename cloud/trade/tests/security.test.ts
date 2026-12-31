@@ -191,7 +191,7 @@ describe("permission", () => {
   it("is needed for everything about the trading account", async () => {
     const cookie = await signIn();
     await env.DB.prepare(`UPDATE app_memberships SET permissions_json = '{}' WHERE user_id = ?`).bind(USER).run();
-    const open = ["/api/profile", "/api/watchlists", "/api/watchlists/:id", "/api/watchlists/:id/symbols", "/api/watchlists/:id/symbols/:symbol", "/api/sessions", "/api/research"];
+    const open = ["/api/profile", "/api/watchlists", "/api/watchlists/:id", "/api/watchlists/:id/symbols", "/api/watchlists/:id/symbols/:symbol", "/api/sessions", "/api/research", "/api/names"];
     const routes = createApp().routes.filter((r) => r.method !== "ALL" && !/^\/api\/(health$|auth\/)/.test(r.path));
     const trading = routes.filter((r) => !open.includes(r.path));
     expect(trading.length).toBeGreaterThan(10);

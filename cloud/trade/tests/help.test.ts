@@ -52,7 +52,7 @@ describe("Help covers the whole app", () => {
   });
 
   it("has every outside address, under services", () => {
-    const code = readdirSync(new URL("../src/worker/lib", import.meta.url)).map(lib).join("\n") + ["src/web/index.html", "src/worker/app.ts", "src/worker/index.ts"].map(file).join("\n");
+    const code = readdirSync(new URL("../src/worker/lib", import.meta.url)).map(lib).join("\n") + ["src/shared/stocks.ts", "src/web/index.html", "src/worker/app.ts", "src/worker/index.ts"].map(file).join("\n");
     const hosts = [...all(code, /["'`]https:\/\/([a-z0-9.-]+\.[a-z]+)/g), ...all(code, /HOST = "([a-z0-9.-]+)"/g)];
     expect(missing(hosts, read("services"))).toEqual([]);
   });
@@ -179,7 +179,7 @@ describe("the text of Help", () => {
     expect(all(text, /(https?:\/\/[^\s"`]+)/g)).toEqual(["http://127.0.0.1:8787"]);
     // Also without https in front: only the services the code already names.
     const hosts = all(text, /\b((?:[a-z0-9-]+\.)+(?:com|net|org|dev|app|io|co|markets))\b/gi);
-    expect(hosts.sort()).toEqual(["data.alpaca.markets", "fonts.googleapis.com", "fonts.gstatic.com", "paper-api.alpaca.markets", "www.alphavantage.co"]);
+    expect(hosts.sort()).toEqual(["data.alpaca.markets", "fonts.googleapis.com", "fonts.gstatic.com", "paper-api.alpaca.markets", "stockanalysis.com", "www.alphavantage.co"]);
   });
 });
 
@@ -219,6 +219,7 @@ describe("search", () => {
     expect(found("2fa")).toEqual(found("MFA"));
     expect(found("2fa")).toContain("sign-in");
     for (const q of ["phone", "mobile"]) expect(found(q)).toContain("pages");
+    for (const q of ["what does this company do", "company names", "ticker"]) expect(found(q), q).toContain("pages");
     expect(found("daylight saving")).toContain("calendar");
   });
 

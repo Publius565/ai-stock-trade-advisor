@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api, type Results } from "../api";
 import { useAuth } from "../auth";
 import { Donut, ReturnLines } from "../charts";
 import { day, pct, signedUsd, tone, usd } from "../format";
 import { heldNow, PERIODS, summarize, type Group, type Period, type Tally } from "../results";
+import { Stock, Symbol } from "../stocks";
 
 const ROWS = 15;
 const UNITS = { day: "Day", week: "Week of", month: "Month" };
@@ -123,7 +124,7 @@ export function RunResults({ data }: { data: Results }) {
           empty="Nothing sold in this period."
           columns={["Stock", "Sold on", "Shares", "Paid", "Sold at"]}
           rows={s.trades.map((t) => ({
-            key: `${t.day} ${t.symbol}`, cells: [t.symbol, day(t.day), shares(t.quantity), usd(t.paid), usd(t.sold)], profit: t.profit, cost: t.paid * t.quantity,
+            key: `${t.day} ${t.symbol}`, cells: [<Stock symbol={t.symbol} />, day(t.day), shares(t.quantity), usd(t.paid), usd(t.sold)], profit: t.profit, cost: t.paid * t.quantity,
           }))}
         />
       </div>
@@ -135,7 +136,7 @@ export function RunResults({ data }: { data: Results }) {
             empty="Nothing held."
             columns={["Stock", "Shares", "Paid", "Now"]}
             rows={held.rows.map((h) => ({
-              key: h.symbol, cells: [h.symbol, shares(h.quantity), usd(h.paid), usd(h.price)], profit: h.profit, cost: h.paid * h.quantity,
+              key: h.symbol, cells: [<Stock symbol={h.symbol} />, shares(h.quantity), usd(h.paid), usd(h.price)], profit: h.profit, cost: h.paid * h.quantity,
             }))}
           />
         </div>
@@ -156,7 +157,7 @@ function Groups({ groups, unit }: { groups: Group[]; unit: "day" | "week" | "mon
       <table className="table numeric">
         <thead>
           <tr>
-            <th>{UNITS[unit]}</th><th>Change in value</th><th>Return</th><th>SPY</th>
+            <th>{UNITS[unit]}</th><th>Change in value</th><th>Return</th><th><Symbol symbol="SPY" /></th>
             {unit !== "day" && <th>Days up / down</th>}
             <th>Trades won / lost</th><th>Forecasts right / wrong</th>
           </tr>
@@ -179,7 +180,7 @@ function Groups({ groups, unit }: { groups: Group[]; unit: "day" | "week" | "mon
   );
 }
 
-type Row = { key: string; cells: string[]; profit: number; cost: number };
+type Row = { key: string; cells: ReactNode[]; profit: number; cost: number };
 
 function Trades({ columns, rows, empty }: { columns: string[]; rows: Row[]; empty: string }) {
   const [all, setAll] = useState(false);

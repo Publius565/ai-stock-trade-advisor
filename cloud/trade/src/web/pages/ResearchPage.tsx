@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { shortName } from "../../shared/stocks";
 import { api, type ClaudeTrial, type Research } from "../api";
+import { Stock, Symbol } from "../stocks";
 
 const month = (asOf: string) =>
   new Date(`${asOf}-15T12:00:00Z`).toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
@@ -56,8 +58,8 @@ export function ResearchPage() {
                 {items.map((x) => (
                   <tr key={x.symbol}>
                     <td>{x.rank}</td>
-                    <td>{x.symbol}</td>
-                    <td>{x.name.replace(/ (Class [A-Z] )?(Common Stock|Ordinary Shares).*$/i, "")}</td>
+                    <td><Symbol symbol={x.symbol} /></td>
+                    <td>{shortName(x.name)}</td>
                     <td className="nowrap">{billions(x.dollars_traded)}</td>
                     <td className={x.momentum > 0 ? "gain" : "loss"}>{pct(x.momentum)}</td>
                     <td className="nowrap">{x.momentum_rank <= STRONGEST ? <strong>{x.momentum_rank} of 100</strong> : `${x.momentum_rank} of 100`}</td>
@@ -78,7 +80,7 @@ function Trial({ claude }: { claude: ClaudeTrial }) {
   const signed = (v: number | null) => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v)}%`);
   const rows = (list: ClaudeTrial["forecasts"]) =>
     list.map((f) => (
-      <tr key={f.symbol}><td>{f.symbol}</td><td>{f.beat_pct}%</td><td>{f.reason}</td></tr>
+      <tr key={f.symbol}><td><Stock symbol={f.symbol} /></td><td>{f.beat_pct}%</td><td>{f.reason}</td></tr>
     ));
   return (
     <div className="panel">
@@ -107,7 +109,7 @@ function Trial({ claude }: { claude: ClaudeTrial }) {
           <summary>Most and least likely, made {claude.made_day}</summary>
           <div className="table-scroll">
             <table className="table">
-              <thead><tr><th>Symbol</th><th>Chance</th><th>Reason</th></tr></thead>
+              <thead><tr><th>Stock</th><th>Chance</th><th>Reason</th></tr></thead>
               <tbody>{rows(forecasts.slice(0, 10))}{rows(forecasts.slice(10).slice(-10))}</tbody>
             </table>
           </div>

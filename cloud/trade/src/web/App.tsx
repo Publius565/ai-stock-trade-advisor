@@ -11,6 +11,7 @@ import { TradePage } from "./pages/TradePage";
 import { PositionsPage } from "./pages/PositionsPage";
 import { BotPage } from "./pages/BotPage";
 import { ResearchPage } from "./pages/ResearchPage";
+import { NamesProvider } from "./stocks";
 import { VERSION } from "./version";
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
@@ -61,7 +62,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
       <div className="content">
-        <main className="main">{children}</main>
+        <main className="main"><NamesProvider>{children}</NamesProvider></main>
         <footer className="footer">Version {VERSION}</footer>
       </div>
     </div>

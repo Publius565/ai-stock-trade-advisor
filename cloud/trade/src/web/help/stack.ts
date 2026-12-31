@@ -10,7 +10,7 @@ export const STACK: Section = {
       title: "Outside services",
       terms: ["Alpaca", "Cloudflare", "Claude API", "Anthropic", "Alpha Vantage", "Google Fonts", "GitHub", "hosting", "vendors", "API", "what we use", "D1", "Workers"],
       body: [
-        "Everything the app talks to. The code names are the ones in `wrangler.jsonc` and the code.",
+        "Everything the app talks to or links to. The code names are the ones in `wrangler.jsonc` and the code.",
         {
           table: {
             head: ["Service", "What it does", "Where it is used", "Code name"],
@@ -26,6 +26,7 @@ export const STACK: Section = {
               ["Cloudflare Email", "Sends reviews, alerts and sign-in notices", "Your inbox", "`REVIEW_EMAIL`"],
               ["Claude API, by Anthropic", "Writes reviews and forecasts", "Bot, Research, Home", "`claude.ts`"],
               ["Google Fonts", "The two typefaces", "Every page", "`fonts.googleapis.com`, `fonts.gstatic.com`"],
+              ["Stock Analysis", "Has a page about each company. The app only links to it, and never contacts it", "Every page and email that shows a stock", "`stockanalysis.com`"],
               ["Alpha Vantage", "A second source for the Scanner page, when running the app locally without Alpaca keys", "Never on the live app", "`www.alphavantage.co`"],
               ["GitHub", "Keeps the code, and tests every change before it is merged", "Not used by the running app", "`ai-stock-trade-advisor`"],
             ],
@@ -128,6 +129,7 @@ export const STACK: Section = {
               ["`bot.ts`", "The bot's check, orders toward the plan, start, stop and sell everything"],
               ["`strategy.ts`", "The rule, and what it made on past prices"],
               ["`stocklist.ts`, `market.ts`", "The monthly list, and the past prices behind it"],
+              ["`names.ts`", "Company names, from the monthly lists. `src/shared/stocks.ts` shortens them, makes the links and finds symbols in text, for pages and emails alike"],
               ["`orders.ts`", "Stores, sends and follows up orders"],
               ["`broker.ts`, `alpaca.ts`, `mock.ts`", "The paper-only check, Alpaca, and the simulated broker"],
               ["`session.ts`", "Eastern Time and trading hours"],
