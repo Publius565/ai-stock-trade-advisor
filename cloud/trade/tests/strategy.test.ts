@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/worker/app";
 import { getConfig, getScorecard, keepStocks, runAllBots, runTick, sellOut, startBot, stopBot } from "../src/worker/lib/bot";
 import { createBroker, type Quote } from "../src/worker/lib/broker";
+import { changeMail, emailChanges } from "../src/worker/lib/changes";
+import { mailHtml } from "../src/worker/lib/email";
 import { MockBroker } from "../src/worker/lib/mock";
 import { nextDrawdown, recordDay } from "../src/worker/lib/scorecard";
 import { ensureStockList, type ListItem } from "../src/worker/lib/stocklist";
@@ -364,6 +366,66 @@ describe("running it on the simulated broker", () => {
     spy.mockImplementation(real);
     await tradingDay(FIRST, "16:00");
     expect((await all("SELECT status, note FROM strategy_changes"))[0]).toEqual({ status: "done", note: null });
+  });
+
+  describe("the email after a change", () => {
+    let sent: any[];
+    let mailWorks: boolean;
+    beforeEach(() => {
+      sent = [];
+      mailWorks = true;
+      env.REVIEW_EMAIL = { send: async (m: any) => { if (!mailWorks) throw new Error("mail is down"); sent.push(m); } } as unknown as SendEmail;
+      env.REVIEW_EMAIL_FROM = "bot@example.com";
+    });
+
+    it("goes once when the change is finished, with what was really traded", async () => {
+      await runTick(env, USER, utc(FIRST, "15:00"));
+      expect(await emailChanges(env, utc(FIRST, "15:02"))).toBe("nothing to send"); // still buying
+      await tradingDay(FIRST, "15:05");
+      expect(await emailChanges(env, utc(FIRST, "16:07"))).toBe("1 sent");
+      expect(await emailChanges(env, utc(FIRST, "16:22"))).toBe("nothing to send");
+      const held = await holdings(utc(FIRST, "16:07"));
+      expect(sent[0]).toMatchObject({ to: "trader@example.com", subject: `Bought ${held.length}, sold 0 · Agent Green (simulated)` });
+      expect(sent[0].text).toContain(`Now holding ${held.length} stocks`);
+      const [{ usd }] = await all("SELECT SUM(filled_quantity * filled_price) AS usd FROM trade_orders");
+      expect(sent[0].text).toContain(`Bought: ${held.length} for $${Math.floor(usd).toLocaleString("en-US")}`);
+      expect(sent[0].html).toContain("background:#1f7048");
+    });
+
+    it("says what did not go through, as text, and marks it red", () => {
+      const m = changeMail(
+        { broker: "alpaca", as_of: "2026-12", finished_at: utc("2027-01-04", "16:00").getTime() / 1000, note: "1 not finished. ABC: <b>halted</b>" },
+        { bought: 1, bought_usd: 2475.4, sold: 12, sold_usd: 30_000, holdings: 60, cash: 34_670.12 },
+      );
+      expect(m).toMatchObject({ subject: "Bought 1, sold 12, with problems · Agent Green", tone: "bad", when: "Mon, Jan 4", big: "Now holding 60 stocks", warning: undefined });
+      expect(m.stats).toEqual([["Bought", "1 for $2,475"], ["Sold", "12 for $30,000"], ["Cash left", "$34,670"]]);
+      expect(mailHtml(m, null)).toContain("&lt;b&gt;halted&lt;/b&gt;");
+    });
+
+    it("tries again when mail is down, reports a sell-out, and skips old or other runs", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      await tradingDay(FIRST);
+      mailWorks = false;
+      expect(await emailChanges(env, utc(FIRST, "21:37"))).toBe("nothing to send");
+      mailWorks = true;
+      expect(await emailChanges(env, utc(FIRST, "21:52"))).toBe("1 sent");
+      await sellOut(env, USER, utc("2026-12-02", "14:30"));
+      await tradingDay("2026-12-02");
+      expect(await emailChanges(env, utc("2026-12-04", "16:07"))).toBe("nothing to send"); // too late to be news
+      expect(await emailChanges(env, utc("2026-12-02", "16:07"))).toBe("1 sent");
+      expect(sent[1].subject).toMatch(/^Everything sold/);
+      expect(sent[1].text).toContain("has turned itself off");
+      await env.DB.prepare("UPDATE strategy_changes SET emailed_at = NULL").run();
+      await startBot(env, USER, utc("2026-12-02", "21:30"), true);
+      expect(await emailChanges(env, utc("2026-12-02", "21:37"))).toBe("nothing to send"); // the earlier run's
+    });
+
+    it("sends nothing when email is not set up", async () => {
+      env.REVIEW_EMAIL_FROM = undefined;
+      await tradingDay(FIRST);
+      expect(await emailChanges(env, utc(FIRST, "21:37"))).toBe("nothing to send");
+      expect((await all("SELECT emailed_at FROM strategy_changes"))[0].emailed_at).toBeNull();
+    });
   });
 
   it("refuses an oversized order or an endless stream, even when the plan asks for them, but never a sale", async () => {
