@@ -95,9 +95,35 @@ describe("symbols in text", () => {
     for (const text of ["At 4 PM (ET).", "4 PM ($3 fee)", "4 PM, +$5"]) expect(show(text, names), text).toBe(text);
   });
 
-  it("are not a moving average", () => {
-    const names = { MA: "Mastercard" };
-    expect(show("Above its 200-day MA. MA rose.", names)).toBe("Above its 200-day MA. [MA] (Mastercard) rose.");
+  it("are not a moving average or a class of shares", () => {
+    const names = { MA: "Mastercard", C: "Citigroup", GOOG: "Alphabet", NVDA: "NVIDIA" };
+    for (const text of ["Above its 200-day MA.", "200 day MA", "Below its MA today."]) expect(show(text, names), text).toBe(text);
+    expect(show("Google Class C (GOOG) rose, C fell.", names)).toBe("Google Class C ([GOOG] (Alphabet)) rose, [C] (Citigroup) fell.");
+    expect(show("MA (+$3.00), after a 5-day NVDA rally.", names)).toBe("[MA] Mastercard (+$3.00), after a 5-day [NVDA] (NVIDIA) rally.");
+  });
+
+  it("are found in the bot's own note, also when they are words", () => {
+    const names = { PM: "Philip Morris International", ON: "ON Semiconductor" };
+    expect(show("2 not finished. PM: did not fill; ON: no price", names)).toBe("2 not finished. [PM] (Philip Morris International): did not fill; [ON] (ON Semiconductor): no price");
+    expect(show("Checked at 4 PM: nothing", names)).toBe("Checked at 4 PM: nothing");
+  });
+
+  it("are found on both sides of a slash, but not in an address", () => {
+    const names = { GOOG: "Alphabet", GOOGL: "Alphabet" };
+    expect(show("GOOG/GOOGL rose", names)).toBe("[GOOG] (Alphabet)/[GOOGL] (Alphabet) rose");
+    for (const text of ["/GOOG", "/v2/orders/GOOG", "GOOG/v2"]) expect(show(text, names), text).toBe(text);
+  });
+
+  it("keep their name when the text only has a word like it", () => {
+    const names = { MSTR: "Strategy", XYZ: "Block" };
+    expect(show("MSTR (-$90.10) hurt; the strategy did not trade.", names)).toBe("[MSTR] Strategy (-$90.10) hurt; the strategy did not trade.");
+    expect(show("XYZ was blocked. Blocked!", names)).toBe("[XYZ] (Block) was blocked. Blocked!");
+  });
+
+  it("are not named again once the text has named them", () => {
+    const seen = new Set<string>();
+    findStocks("Moderna (MRNA) led.", NAMES, seen);
+    expect(findStocks("MRNA rose.", NAMES, seen)).toEqual([{ symbol: "MRNA" }, " rose."]);
   });
 
   it("are not found in other words", () => {

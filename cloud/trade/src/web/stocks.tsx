@@ -4,7 +4,7 @@ import { api } from "./api";
 
 export const NamesContext = createContext<Names>(FUND_NAMES);
 
-/** Loads the company names once for all pages. Without them, a page still shows and links the symbols. */
+/** Loads the company names once for all pages. Without them, tables still link the symbols, and texts stay as they are. */
 export function NamesProvider({ children }: { children: ReactNode }) {
   const [names, setNames] = useState<Names>(FUND_NAMES);
   useEffect(() => {
