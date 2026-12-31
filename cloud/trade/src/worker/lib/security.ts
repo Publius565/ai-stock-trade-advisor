@@ -92,5 +92,6 @@ export function signInMail(when: string, request: Request): Mail {
       },
     ],
     footer: ["Sent after every sign-in.", "Paper trading only: no real money is involved."],
+    noStocks: true,
   };
 }

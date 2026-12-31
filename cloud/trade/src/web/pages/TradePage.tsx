@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { api } from "../api";
+import { Stock } from "../stocks";
 
 export function TradePage() {
   const [account, setAccount] = useState<Record<string, unknown> | null>(null);
@@ -166,7 +167,7 @@ export function TradePage() {
         <table className="table">
           <thead>
             <tr>
-              <th>Symbol</th>
+              <th>Stock</th>
               <th>Side</th>
               <th>Qty</th>
               <th>Status</th>
@@ -178,7 +179,7 @@ export function TradePage() {
           <tbody>
             {orders.map((o) => (
               <tr key={String(o.id)}>
-                <td>{String(o.symbol)}</td>
+                <td><Stock symbol={String(o.symbol)} /></td>
                 <td>{String(o.side)}</td>
                 <td>{String(o.quantity)}</td>
                 <td>{String(o.status)}</td>

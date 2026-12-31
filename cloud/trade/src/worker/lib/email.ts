@@ -1,4 +1,6 @@
+import { findStocks, stockPage, type Names } from "../../shared/stocks";
 import type { Env } from "../types";
+import { getNames } from "./names";
 
 export const emailOn = (env: Env) => Boolean(env.REVIEW_EMAIL && env.REVIEW_EMAIL_FROM);
 
@@ -17,16 +19,23 @@ export type Mail = {
   intro: string;
   sections?: Array<{ title: string; points: string[]; none: string }>;
   footer: string[];
+  /** For text with codes that are not stocks, such as the place of a sign-in. */
+  noStocks?: boolean;
 };
 
 export async function sendEmail(env: Env, to: string, mail: Mail): Promise<void> {
   const link = botPage(env);
+  // An alert must go out even when the names cannot be read.
+  const names = mail.noStocks ? {} : await getNames(env).catch((e) => {
+    console.error(JSON.stringify({ event: "email_without_names", message: emailProblem(e) }));
+    return {};
+  });
   await env.REVIEW_EMAIL!.send({
     from: { email: env.REVIEW_EMAIL_FROM!, name: "Agent Green" },
     to,
     subject: mail.subject,
-    text: mailText(mail, link),
-    html: mailHtml(mail, link),
+    text: mailText(mail, link, names),
+    html: mailHtml(mail, link, names),
   });
 }
 
@@ -48,15 +57,30 @@ export function emailProblem(e: unknown): string {
 export const usd = (v: number) => `$${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 export const sign = (v: number) => (v > 0 ? "+" : v < 0 ? "-" : "");
 
-export function mailText(m: Mail, link: string | null): string {
-  return [
+export function mailText(m: Mail, link: string | null, names: Names = {}): string {
+  const seen = new Set<string>();
+  const pages = new Map<string, string>();
+  const named = (s: string) =>
+    findStocks(s, names, seen)
+      .map((part) => {
+        if (typeof part === "string") return part;
+        const page = stockPage(part.symbol, names[part.symbol]);
+        if (page) pages.set(part.symbol, page);
+        return part.name ? `${part.symbol} ${part.name}` : part.symbol;
+      })
+      .join("");
+  const body = [
     ...(m.warning ? [m.warning.toUpperCase(), ""] : []),
     [m.big, m.bigNote].filter(Boolean).join(" "),
     ...(m.stats ?? []).map(([label, value]) => `${label}: ${value}`),
     "",
-    m.intro,
+    named(m.intro),
     "",
-    ...(m.sections ?? []).flatMap((s) => [s.title, ...(s.points.length ? s.points.map((p) => `- ${p}`) : [s.none]), ""]),
+    ...(m.sections ?? []).flatMap((s) => [s.title, ...(s.points.length ? s.points.map((p) => `- ${named(p)}`) : [s.none]), ""]),
+  ];
+  return [
+    ...body,
+    ...(pages.size ? ["About these stocks", ...[...pages].map(([symbol, page]) => `- ${symbol}, ${names[symbol]}: ${page}`), ""] : []),
     ...(link ? [`Open the Bot page: ${link}`, ""] : []),
     ...m.footer,
   ].join("\n");
@@ -74,7 +98,17 @@ const COLOR = { good: "#1f7048", bad: "#b3372b" };
 const FONT = "font-family:'DM Sans',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
 
 /** Tables and inline styles, because many email apps ignore anything else. No images or tracking. */
-export function mailHtml(m: Mail, link: string | null): string {
+export function mailHtml(m: Mail, link: string | null, names: Names = {}): string {
+  const seen = new Set<string>();
+  const named = (s: string) =>
+    findStocks(s, names, seen)
+      .map((part) => {
+        if (typeof part === "string") return lines(part);
+        const page = stockPage(part.symbol, names[part.symbol]);
+        const symbol = page ? `<a href="${esc(page)}" style="color:${COLOR.good};font-weight:700">${esc(part.symbol)}</a>` : esc(part.symbol);
+        return part.name ? `${symbol} <span style="color:${MUTED}">${esc(part.name)}</span>` : symbol;
+      })
+      .join("");
   const row = (html: string, padding = "0 28px 20px") => `<tr><td style="padding:${padding};${FONT}">${html}</td></tr>`;
   const stats = m.stats ?? [];
   return `<!doctype html>
@@ -105,13 +139,13 @@ ${
       )
     : ""
 }
-${row(`<div style="font-size:16px;line-height:1.5;color:${INK}">${lines(m.intro)}</div>`)}
+${row(`<div style="font-size:16px;line-height:1.5;color:${INK}">${named(m.intro)}</div>`)}
 ${(m.sections ?? [])
   .map((s) =>
     row(
       `<h2 style="margin:0 0 6px;font-size:15px;color:${INK}">${esc(s.title)}</h2>` +
         (s.points.length
-          ? `<ul style="margin:0;padding:0 0 0 20px;font-size:15px;line-height:1.5;color:${INK}">${s.points.map((p) => `<li style="padding-bottom:3px">${lines(p)}</li>`).join("")}</ul>`
+          ? `<ul style="margin:0;padding:0 0 0 20px;font-size:15px;line-height:1.5;color:${INK}">${s.points.map((p) => `<li style="padding-bottom:3px">${named(p)}</li>`).join("")}</ul>`
           : `<div style="font-size:15px;color:${MUTED}">${esc(s.none)}</div>`),
     ),
   )

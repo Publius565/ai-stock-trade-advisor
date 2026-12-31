@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { Stock } from "../stocks";
 
 export function PositionsPage() {
   const [positions, setPositions] = useState<Array<Record<string, unknown>>>([]);
@@ -27,7 +28,7 @@ export function PositionsPage() {
         <table className="table">
           <thead>
             <tr>
-              <th>Symbol</th>
+              <th>Stock</th>
               <th>Qty</th>
               <th>Avg entry</th>
               <th>Current</th>
@@ -43,7 +44,7 @@ export function PositionsPage() {
             )}
             {positions.map((p, i) => (
               <tr key={String(p.id ?? `${p.symbol}-${i}`)}>
-                <td>{String(p.symbol)}</td>
+                <td><Stock symbol={String(p.symbol)} /></td>
                 <td>{String(p.quantity)}</td>
                 <td>${Number(p.avg_entry_price).toFixed(2)}</td>
                 <td>

@@ -1,3 +1,4 @@
+import { INVENTED } from "../../shared/stocks";
 import type { BrokerAccount } from "../types";
 import type {
   AssetInfo,
@@ -197,7 +198,7 @@ function mockCalendar(now: Date): CalendarDay[] {
 export const MOCK_STOCKS = Array.from({ length: 170 }, (_, i) => {
   const letter = (n: number) => String.fromCharCode(65 + (n % 26));
   const symbol = `Z${letter(Math.floor(i / 26))}${letter(i)}`;
-  return { symbol, name: `Invented Company ${symbol}`, fractionable: i % 10 !== 0 };
+  return { symbol, name: `${INVENTED} ${symbol}`, fractionable: i % 10 !== 0 };
 });
 
 /** The invented price at the 4 PM Eastern close, near enough. */

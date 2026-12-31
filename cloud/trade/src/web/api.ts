@@ -1,3 +1,5 @@
+import type { Names } from "../shared/stocks";
+
 export type AuthUser = {
   id: string;
   email: string;
@@ -274,6 +276,10 @@ export const api = {
   async getResearch() {
     const res = await send("/api/research", { credentials: "include" });
     return parseJson<Research>(res);
+  },
+  async getNames() {
+    const res = await send("/api/names", { credentials: "include" });
+    return parseJson<{ names: Names }>(res);
   },
   async getResults() {
     const res = await send("/api/bot/results", { credentials: "include" });

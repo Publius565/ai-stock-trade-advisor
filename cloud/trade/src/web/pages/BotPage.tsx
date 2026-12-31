@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, type BotReviews, type BotStatus, type Risk } from "../api";
 import { day, pct, tone, usd } from "../format";
+import { Stock, StockText } from "../stocks";
 
 // The bot only checks every 5 minutes.
 const REFRESH_MS = 120_000;
@@ -83,7 +84,7 @@ export function BotPage() {
       )}
       {status.setup_problem && <p className="error" role="alert">{status.setup_problem}</p>}
       {error && <p className="error" role="alert">{error}</p>}
-      {config.last_error && <p className="error" role="alert">Last check failed: {config.last_error}</p>}
+      {config.last_error && <p className="error" role="alert">Last check failed: <StockText text={config.last_error} /></p>}
 
       <div className="panel">
         <div className="stat-row">
@@ -96,7 +97,7 @@ export function BotPage() {
             />
           )}
         </div>
-        {card?.change?.note && <p className="muted small">{card.change.note}</p>}
+        {card?.change?.note && <p className="muted small"><StockText text={card.change.note} /></p>}
         <div className="actions">
           {running ? (
             <button type="button" className="danger" disabled={busy} onClick={() => void act(api.stopBot)}>
@@ -154,7 +155,7 @@ export function BotPage() {
         <div className="table-scroll">
           <table className="table">
             <thead>
-              <tr><th>Time</th><th>Symbol</th><th>Action</th><th>Reason</th></tr>
+              <tr><th>Time</th><th>Stock</th><th>Action</th><th>Reason</th></tr>
             </thead>
             <tbody>
               {status.decisions.length === 0 && (
@@ -163,7 +164,7 @@ export function BotPage() {
               {status.decisions.map((d) => (
                 <tr key={d.id}>
                   <td className="nowrap">{when(d.decided_at)}</td>
-                  <td>{d.symbol}</td>
+                  <td><Stock symbol={d.symbol} /></td>
                   <td><span className={`tag ${d.action}`}>{d.action}</span></td>
                   <td>{d.reason}</td>
                 </tr>
@@ -208,7 +209,7 @@ export function Scorecard({ card, gains }: { card: NonNullable<BotStatus["scorec
               <thead><tr><th>At the {day(card.last_day)} close</th><th>Since the start</th></tr></thead>
               <tbody>
                 <tr className="total"><td>This run</td><td className={tone(card.close_pct)}>{pct(card.close_pct)}</td></tr>
-                <tr><td>Holding SPY instead</td><td className={tone(card.spy_pct)}>{pct(card.spy_pct)}</td></tr>
+                <tr><td>Holding <StockText text="SPY" /> instead</td><td className={tone(card.spy_pct)}>{pct(card.spy_pct)}</td></tr>
                 <tr><td>Holding all 100 stocks equally</td><td className={tone(card.list_pct)}>{pct(card.list_pct)}</td></tr>
                 {card.normal && (
                   <tr><td>Normal range after {card.trading_days} trading day{card.trading_days === 1 ? "" : "s"}</td><td>{pct(card.normal.low_pct)} to {pct(card.normal.high_pct)}</td></tr>
@@ -258,7 +259,7 @@ function Reviews() {
             <span className={tone(r.figures.net_change)}>{usd(r.figures.net_change)}</span>
             {r.simulated && " · simulated prices"}
           </summary>
-          <p>{r.review.headline}</p>
+          <p><StockText text={r.review.headline} /></p>
           <p className="muted small">
             {r.figures.holdings} stocks held, {r.figures.buys} bought, {r.figures.sells} sold. Run so far: {usd(r.figures.run_net)}.
             {r.emailed && " Emailed."}
@@ -282,7 +283,7 @@ function Points({ title, points, none }: { title: string; points: string[]; none
   return (
     <>
       <h4>{title}</h4>
-      {points.length ? <ul>{points.map((p) => <li key={p}>{p}</li>)}</ul> : <p className="muted">{none}</p>}
+      {points.length ? <ul>{points.map((p) => <li key={p}><StockText text={p} /></li>)}</ul> : <p className="muted">{none}</p>}
     </>
   );
 }

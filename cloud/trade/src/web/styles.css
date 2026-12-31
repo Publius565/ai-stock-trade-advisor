@@ -393,6 +393,25 @@ label.check input {
   margin: 0;
 }
 
+.symbol {
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 0.2em;
+}
+
+.symbol:hover {
+  color: #6cc996;
+}
+
+.company {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 400;
+  /* A long name wraps on a phone, also in cells that do not. */
+  white-space: normal;
+}
+
 /* Charts. These colors were checked to stay apart for color-blind readers on the panel color. */
 :root {
   --chart-run: #338ced;
