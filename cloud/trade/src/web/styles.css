@@ -408,6 +408,8 @@ label.check input {
   color: var(--muted);
   font-size: 0.8rem;
   font-weight: 400;
+  /* A long name wraps on a phone, also in cells that do not. */
+  white-space: normal;
 }
 
 /* Charts. These colors were checked to stay apart for color-blind readers on the panel color. */

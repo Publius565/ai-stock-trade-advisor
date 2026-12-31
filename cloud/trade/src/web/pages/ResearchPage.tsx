@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { shortName } from "../../shared/stocks";
 import { api, type ClaudeTrial, type Research } from "../api";
-import { Stock, Symbol } from "../stocks";
+import { Stock, StockText, Symbol } from "../stocks";
 
 const month = (asOf: string) =>
   new Date(`${asOf}-15T12:00:00Z`).toLocaleDateString(undefined, { month: "long", year: "numeric", timeZone: "UTC" });
@@ -75,12 +75,12 @@ export function ResearchPage() {
   );
 }
 
-function Trial({ claude }: { claude: ClaudeTrial }) {
+export function Trial({ claude }: { claude: ClaudeTrial }) {
   const { record, forecasts } = claude;
   const signed = (v: number | null) => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v)}%`);
   const rows = (list: ClaudeTrial["forecasts"]) =>
     list.map((f) => (
-      <tr key={f.symbol}><td><Stock symbol={f.symbol} /></td><td>{f.beat_pct}%</td><td>{f.reason}</td></tr>
+      <tr key={f.symbol}><td><Stock symbol={f.symbol} /></td><td>{f.beat_pct}%</td><td><StockText text={f.reason} /></td></tr>
     ));
   return (
     <div className="panel">

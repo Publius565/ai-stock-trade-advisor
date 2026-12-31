@@ -19,18 +19,21 @@ export function stockPage(symbol: string, name?: string): string | null {
 }
 
 const SHARE_TYPE =
-  /[\s,-]+(Class [A-Z]\b|Common (Stock|Shares?|Units?)\b|Ordinary Shares?\b|Capital Stock\b|American Depositary\b|Depositary\b|Sponsored\b|ADS\b|ADR\b|New York Regist|Registered Shares?\b|Subordinate Voting\b).*$/i;
-const LEGAL_FORM = /,?\s+(Inc|Incorporated|Corp|Corporation|Ltd|Limited|PLC|N\.?V|S\.?A|SE|LLC|L\.?P)\.?$/i;
+  /[\s,-]+(Class [A-Z]\b|Series [A-Z]\b|Common (Stock|Shares?|Units?)\b|Ordinary Shares?\b|Capital Stock\b|American Depositary\b|Depositary\b|Sponsored\b|ADS\b|ADR\b|New York Regist|Registered Shares?\b|Subordinate Voting\b).*$/i;
+const LEGAL_FORM = /,?\s+(Inc|Incorporated|Corp|Corporation|Ltd|Limited|P\.?L\.?C|N\.?V|S\.?A|SE|LLC|L\.?P)\.?$/i;
 
 /** "Palo Alto Networks, Inc. Common Stock" is "Palo Alto Networks". */
 export function shortName(name: string): string {
-  const company = name.trim().replace(SHARE_TYPE, "");
+  const company = name.trim().replace(SHARE_TYPE, "").replace(/\s+\(The\)$/i, "");
   return company.replace(LEGAL_FORM, "") || name.trim();
 }
 
 /** Capitals that are normally words in a sentence, though each is also a symbol. */
 const WORDS = new Set(["A", "I", "AI", "AM", "PM", "ET", "US", "USD", "CEO", "IT", "ON", "ALL"]);
-const SYMBOL = /(?<![\w.$/&-])[A-Z]{1,5}(?:\.[A-Z])?(?![\w/&-])/g;
+/** "PM (+$42.10)" is a stock, "4 PM (ET)" is not. */
+const MONEY_NEXT = /^ \([+\-−]\$/;
+/** Not in "200-day MA", a moving average. */
+const SYMBOL = /(?<![\w.$/&-]|-day )[A-Z]{1,5}(?:\.[A-Z])?(?![\w/&-])/g;
 
 /** `name` is set where it should be shown: the first time, unless the text says it itself. */
 export type Part = string | { symbol: string; name?: string };
@@ -45,9 +48,9 @@ export function findStocks(text: string, names: Names, seen = new Set<string>())
   let end = 0;
   for (const match of text.matchAll(SYMBOL)) {
     const symbol = match[0];
-    if (WORDS.has(symbol) || !Object.hasOwn(names, symbol)) continue;
-    const name = names[symbol]!;
     const after = match.index + symbol.length;
+    if (!Object.hasOwn(names, symbol) || (WORDS.has(symbol) && !MONEY_NEXT.test(text.slice(after, after + 4)))) continue;
+    const name = names[symbol]!;
     // Not inside "SPY's". There the next mention gives the name.
     const show = !seen.has(symbol) && !/^['’]/.test(text.slice(after)) && !text.toLowerCase().includes(name.toLowerCase());
     if (show) seen.add(symbol);

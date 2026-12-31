@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { findStocks, shortName, stockPage, type Names } from "../src/shared/stocks";
 import type { BotStatus } from "../src/web/api";
 import { Scorecard } from "../src/web/pages/BotPage";
+import { Trial } from "../src/web/pages/ResearchPage";
 import { NamesContext, Stock, StockText } from "../src/web/stocks";
 import { mailHtml, mailText, sendEmail } from "../src/worker/lib/email";
 import { getNames } from "../src/worker/lib/names";
@@ -49,6 +50,9 @@ describe("company names", () => {
     ["Eli Lilly and Company", "Eli Lilly and Company"],
     ["The Walt Disney Company", "The Walt Disney Company"],
     ["JPMorgan Chase & Co. Common Stock", "JPMorgan Chase & Co."],
+    ["Goldman Sachs Group, Inc. (The) Common Stock", "Goldman Sachs Group"],
+    ["Warner Bros. Discovery, Inc. Series A Common Stock", "Warner Bros. Discovery"],
+    ["BP p.l.c.", "BP"],
     ["Visa Inc.", "Visa"],
     ["Common Stock", "Common Stock"],
   ])("shortens %s", (full, short) => expect(shortName(full)).toBe(short));
@@ -83,6 +87,17 @@ describe("symbols in text", () => {
   it("keep the sentence readable", () => {
     expect(show("Better than SPY's -0.9%, or SPY’s; SPY fell.")).toBe("Better than [SPY]'s -0.9%, or [SPY]’s; [SPY] (S&P 500 index fund) fell.");
     expect(show("Moderna (MRNA) rose.")).toBe("Moderna ([MRNA]) rose.");
+  });
+
+  it("are found in a word like PM only next to an amount of money", () => {
+    const names = { ...NAMES, PM: "Philip Morris International" };
+    expect(show("Cost most: PM (-$42.10), ET (\u2212$9.00).", names)).toBe("Cost most: [PM] Philip Morris International (-$42.10), [ET] Energy Transfer (\u2212$9.00).");
+    for (const text of ["At 4 PM (ET).", "4 PM ($3 fee)", "4 PM, +$5"]) expect(show(text, names), text).toBe(text);
+  });
+
+  it("are not a moving average", () => {
+    const names = { MA: "Mastercard" };
+    expect(show("Above its 200-day MA. MA rose.", names)).toBe("Above its 200-day MA. [MA] (Mastercard) rose.");
   });
 
   it("are not found in other words", () => {
@@ -171,6 +186,11 @@ describe("pages", () => {
     const html = render(createElement(StockText, { text: `MRNA (+$1) <a href="https://evil.example">x</a>` }));
     expect(html.match(/<a /g)).toHaveLength(1);
     expect(html).toContain(`</a><span class="muted"> Moderna</span> (+$1) &lt;a href`);
+  });
+
+  it("link the stocks in the reasons for a forecast", () => {
+    const claude = { enabled: true, problem: null, record: { weeks: 0, scored: 0, right_pct: null, claimed_pct: null, picks_pct: null, list_pct: null }, made_day: "2026-12-25", forecasts: [{ symbol: "V", beat_pct: 52, reason: "New deal with MRNA." }], news: { stored: 0, labelled: 0 } };
+    expect(render(createElement(Trial, { claude }))).toMatch(/New deal with <a [^>]+>MRNA<\/a><span class="muted"> \(Moderna\)<\/span>\./);
   });
 
   it("name SPY on the scorecard", () => {
