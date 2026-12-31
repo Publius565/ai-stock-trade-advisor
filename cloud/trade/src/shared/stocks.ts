@@ -30,13 +30,15 @@ export function shortName(name: string): string {
 
 /** Capitals that are normally words in a sentence, though each is also a symbol. */
 const WORDS = new Set(["A", "I", "AI", "AM", "PM", "ET", "US", "USD", "CEO", "IT", "ON", "ALL", "MA"]);
-/** They count as a stock in "PM (+$42.10)", and in the bot's own note: "1 not finished. PM: did not fill". */
-const isStock = (before: string, after: string) => /^ \([+\-−]\$/.test(after) || (after.startsWith(": ") && /(^|[.;] )$/.test(before));
-/** Not the C in "Class C", nor a part of an address. "GOOG/GOOGL" is two symbols. */
-const SYMBOL = /(?<![\w.$&-]|(?:^|[^A-Z])\/|Class |Series )[A-Z]{1,5}(?:\.[A-Z])?(?![\w&-]|\/(?![A-Z]))/g;
+/** They count as a stock in "PM (+$42.10)" or "PM +3%", and in the bot's own note: "1 not finished. PM: did not fill". */
+const isStock = (before: string, after: string) =>
+  (/^ \(?[+\-−]\$?\d/.test(after) && !/\d $/.test(before)) || (after.startsWith(": ") && /(^|[.;] )$/.test(before));
+/** Not the C in "Class C", nor a part of an address or of "T+1". "GOOG/GOOGL" is two symbols. */
+const SYMBOL = /(?<![\w.$&-]|(?:^|[^A-Z])\/|Class |Series )[A-Z]{1,5}(?:\.[A-Z])?(?![\w&-]|\+\d|\/(?![A-Z]))/g;
 
-/** Whether a text gives the name itself. "Strategy" is not in "the strategy", nor "Block" in "Blocked". */
-const hasName = (text: string, name: string) =>
+/** Whether a text gives the name itself, as "Nvidia (NVDA)" does. "Strategy" is not in "the strategy", nor "Block" in "Blocked". */
+const hasName = (text: string, name: string, before: string) =>
+  name.toLowerCase().split(/\W+/).includes(/(\w+) \($/.exec(before)?.[1]?.toLowerCase() ?? " ") ||
   text.split(name).some((_, i, all) => i > 0 && !/\w$/.test(all[i - 1]!) && !/^\w/.test(all[i]!));
 
 /** `name` is set where it should be shown: the first time, unless the text says it itself. */
@@ -54,15 +56,16 @@ export function findStocks(text: string, names: Names, seen = new Set<string>())
     const symbol = match[0];
     const after = match.index + symbol.length;
     if (!Object.hasOwn(names, symbol)) continue;
-    if (WORDS.has(symbol) && !isStock(text.slice(Math.max(0, match.index - 2), match.index), text.slice(after, after + 4))) continue;
+    if (WORDS.has(symbol) && !isStock(text.slice(Math.max(0, match.index - 2), match.index), text.slice(after, after + 5))) continue;
     const name = names[symbol]!;
-    // Not inside "SPY's". There the next mention gives the name.
-    const named = seen.has(symbol) || hasName(text, name);
-    const show = !named && !/^['’]/.test(text.slice(after, after + 1));
+    const named = seen.has(symbol) || hasName(text, name, text.slice(Math.max(0, match.index - 40), match.index));
+    // The usual "SPY's -0.9%" stays short. The next mention gives the fund's name.
+    const show = !named && !(symbol in FUND_NAMES && /^['’]/.test(text.slice(after, after + 1)));
     if (named || show) seen.add(symbol);
     if (match.index > end) parts.push(text.slice(end, match.index));
-    // "MRNA (+$112.94)" becomes "MRNA Moderna (+$112.94)", without two pairs of brackets in a row.
-    parts.push(show ? { symbol, name: text.startsWith(" (", after) ? name : `(${name})` } : { symbol });
+    // "MRNA (+$112.94)" becomes "MRNA Moderna (+$112.94)": no brackets next to or inside others.
+    const bracketed = text.startsWith(" (", after) || text.lastIndexOf("(", match.index) > text.lastIndexOf(")", match.index);
+    parts.push(show ? { symbol, name: bracketed ? name : `(${name})` } : { symbol });
     end = after;
   }
   if (end < text.length) parts.push(text.slice(end));

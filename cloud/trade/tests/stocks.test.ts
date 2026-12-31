@@ -87,18 +87,21 @@ describe("symbols in text", () => {
   it("keep the sentence readable", () => {
     expect(show("Better than SPY's -0.9%, or SPY’s; SPY fell.")).toBe("Better than [SPY]'s -0.9%, or [SPY]’s; [SPY] (S&P 500 index fund) fell.");
     expect(show("Moderna (MRNA) rose.")).toBe("Moderna ([MRNA]) rose.");
+    expect(show("CrowdStrike (CRWD) rose, and moderna (MRNA).")).toBe("CrowdStrike ([CRWD]) rose, and moderna ([MRNA]).");
+    expect(show("Vaccines (MRNA, V) and CRWD's fall.")).toBe("Vaccines ([MRNA] Moderna, [V] Visa) and [CRWD] (CrowdStrike Holdings)'s fall.");
   });
 
-  it("are found in a word like PM only next to an amount of money", () => {
+  it("are found in a word like PM only next to an amount or a percentage", () => {
     const names = { ...NAMES, PM: "Philip Morris International" };
     expect(show("Cost most: PM (-$42.10), ET (\u2212$9.00).", names)).toBe("Cost most: [PM] Philip Morris International (-$42.10), [ET] Energy Transfer (\u2212$9.00).");
-    for (const text of ["At 4 PM (ET).", "4 PM ($3 fee)", "4 PM, +$5"]) expect(show(text, names), text).toBe(text);
+    expect(show("PM (+3.1%), ET +$42, PM -0.5%", names)).toBe("[PM] Philip Morris International (+3.1%), [ET] (Energy Transfer) +$42, [PM] -0.5%");
+    for (const text of ["At 4 PM (ET).", "4 PM ($3 fee)", "4 PM, +$5", "4 PM (+$5)", "4 PM +2%"]) expect(show(text, names), text).toBe(text);
   });
 
   it("are not a moving average or a class of shares", () => {
     const names = { MA: "Mastercard", C: "Citigroup", GOOG: "Alphabet", NVDA: "NVIDIA" };
     for (const text of ["Above its 200-day MA.", "200 day MA", "Below its MA today."]) expect(show(text, names), text).toBe(text);
-    expect(show("Google Class C (GOOG) rose, C fell.", names)).toBe("Google Class C ([GOOG] (Alphabet)) rose, [C] (Citigroup) fell.");
+    expect(show("Google Class C (GOOG) rose, C fell.", names)).toBe("Google Class C ([GOOG] Alphabet) rose, [C] (Citigroup) fell.");
     expect(show("MA (+$3.00), after a 5-day NVDA rally.", names)).toBe("[MA] Mastercard (+$3.00), after a 5-day [NVDA] (NVIDIA) rally.");
   });
 
@@ -127,7 +130,7 @@ describe("symbols in text", () => {
   });
 
   it("are not found in other words", () => {
-    for (const text of ["At 4 PM ET in the US.", "mrna", "XMRNA MRNAX MRNA_1 MRNA2", "MRNA-led", "/v2/MRNA", "x.MRNA", "$V", "constructor toString __proto__ UNKNOWN"]) expect(show(text), text).toBe(text);
+    for (const text of ["At 4 PM ET in the US.", "mrna", "XMRNA MRNAX MRNA_1 MRNA2", "MRNA-led", "V+1", "/v2/MRNA", "x.MRNA", "$V", "constructor toString __proto__ UNKNOWN"]) expect(show(text), text).toBe(text);
   });
 
   it("leave the text itself unchanged", () => {
@@ -157,7 +160,7 @@ describe("emails", () => {
   it("name the stocks and list their pages in the plain version", () => {
     const text = mailText(mail({}), null, NAMES);
     expect(text).toContain("- Help: MRNA Moderna (+$112.94) and BRK.B (Berkshire Hathaway).\n- MRNA again, and SPY (S&P 500 index fund).");
-    expect(text).toContain(`About these stocks\n- SPY: ${page("spy")}\n- MRNA: ${page("mrna")}\n- BRK.B: ${page("brk.b")}\n\n`);
+    expect(text).toContain(`About these stocks\n- SPY, S&P 500 index fund: ${page("spy")}\n- MRNA, Moderna: ${page("mrna")}\n- BRK.B, Berkshire Hathaway: ${page("brk.b")}\n\n`);
     expect(mailText(mail({ headline: "Quiet.", what_moved_it: [] }), null, NAMES)).not.toContain("About these stocks");
   });
 

@@ -80,7 +80,7 @@ export function mailText(m: Mail, link: string | null, names: Names = {}): strin
   ];
   return [
     ...body,
-    ...(pages.size ? ["About these stocks", ...[...pages].map(([symbol, page]) => `- ${symbol}: ${page}`), ""] : []),
+    ...(pages.size ? ["About these stocks", ...[...pages].map(([symbol, page]) => `- ${symbol}, ${names[symbol]}: ${page}`), ""] : []),
     ...(link ? [`Open the Bot page: ${link}`, ""] : []),
     ...m.footer,
   ].join("\n");
